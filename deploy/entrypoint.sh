@@ -64,10 +64,16 @@ map_addon_variables() {
     if [ -z "${AWS_ACCESS_KEY_ID:-}" ] && [ -n "${CELLAR_ADDON_KEY_ID:-}" ]; then
         export AWS_ACCESS_KEY_ID="${CELLAR_ADDON_KEY_ID}"
         export AWS_SECRET_ACCESS_KEY="${CELLAR_ADDON_KEY_SECRET}"
-        export AWS_S3_ENDPOINT_URL="${AWS_S3_ENDPOINT_URL:-https://${CELLAR_ADDON_HOST}}"
-        # Cellar requires path-style addressing
-        export AWS_S3_ADDRESSING_STYLE="${AWS_S3_ADDRESSING_STYLE:-path}"
-        log "S3 credentials derived from CELLAR_ADDON_* (endpoint ${AWS_S3_ENDPOINT_URL})"
+        # boto3 reads the endpoint itself and uses path-style addressing with it
+        export AWS_ENDPOINT_URL_S3="${AWS_ENDPOINT_URL_S3:-https://${CELLAR_ADDON_HOST}}"
+        log "S3 credentials derived from CELLAR_ADDON_* (endpoint ${AWS_ENDPOINT_URL_S3})"
+    fi
+
+    # boto3 reads its region from AWS_DEFAULT_REGION. Environments created from
+    # older versions of clevercloud.env.sample still name it AWS_S3_REGION_NAME.
+    if [ -z "${AWS_DEFAULT_REGION:-}" ] && [ -n "${AWS_S3_REGION_NAME:-}" ]; then
+        export AWS_DEFAULT_REGION="${AWS_S3_REGION_NAME}"
+        log "AWS_DEFAULT_REGION derived from AWS_S3_REGION_NAME"
     fi
 }
 

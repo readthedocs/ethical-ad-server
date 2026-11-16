@@ -5,6 +5,17 @@ from readthedocs/ethical-ad-server are documented in `CHANGELOG.rst`; versions
 here are suffixed with `-citizenkid.N` and state which upstream release they
 are based on.
 
+## [Unreleased]
+
+### Removed
+
+- The `AWS_S3_ENDPOINT_URL`, `AWS_S3_REGION_NAME` and `AWS_S3_ADDRESSING_STYLE`
+  settings. boto3 already reads `AWS_ENDPOINT_URL_S3` and `AWS_DEFAULT_REGION`
+  from the environment and switches to path-style addressing for a custom
+  endpoint, so `production.py` matches upstream again. The entrypoint now
+  exports `AWS_ENDPOINT_URL_S3` for Cellar, and it maps an existing
+  `AWS_S3_REGION_NAME` onto `AWS_DEFAULT_REGION`.
+
 ## [5.44.0-citizenkid.1] - 2026-08-16
 
 Based on upstream v5.44.0. First fork release, adding a production deployment
