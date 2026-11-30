@@ -620,6 +620,165 @@ class DecisionEngineTests(TestCase):
                     ad, _ = self.probabilistic_backend.get_ad_and_placement()
                     self.assertEqual(ad, None)
 
+    def test_flight_matching_priority(self):
+        # Remove existing flights
+        for flight in Flight.objects.all():
+            flight.live = False
+            flight.save()
+
+        # Priority 1
+        ad_type_a = get(AdType, has_image=False, slug="a")
+        # Priority 10
+        ad_type_b = get(AdType, has_image=False, slug="b")
+
+        placements = [
+            {"div_id": "a", "ad_type": "a", "priority": 1},
+            {"div_id": "b", "ad_type": "b", "priority": 10},
+        ]
+
+        # Flight 1: Matches placement A (priority 1)
+        flight1 = get(
+            Flight,
+            live=True,
+            campaign=self.campaign,
+            sold_clicks=1000,
+            start_date=get_ad_day().date(),
+            end_date=get_ad_day().date() + datetime.timedelta(days=30),
+            pacing_interval=24 * 60 * 60,
+        )
+        ad1 = get(
+            Advertisement,
+            slug="ad1",
+            live=True,
+            flight=flight1,
+        )
+        ad1.ad_types.add(ad_type_a)
+
+        # Flight 2: Matches placement B (priority 10)
+        flight2 = get(
+            Flight,
+            live=True,
+            campaign=self.campaign,
+            sold_clicks=1000,
+            start_date=get_ad_day().date(),
+            end_date=get_ad_day().date() + datetime.timedelta(days=30),
+            pacing_interval=24 * 60 * 60,
+        )
+        ad2 = get(
+            Advertisement,
+            slug="ad2",
+            live=True,
+            flight=flight2,
+        )
+        ad2.ad_types.add(ad_type_b)
+
+        backend = ProbabilisticFlightBackend(
+            request=self.request, placements=placements, publisher=self.publisher
+        )
+
+        flight1_count = 0
+        flight2_count = 0
+        iterations = 1000
+
+        # Ensure base weights are equal
+        self.assertEqual(
+            flight1.weighted_clicks_needed_this_interval(self.publisher),
+            flight2.weighted_clicks_needed_this_interval(self.publisher),
+        )
+
+        for _ in range(iterations):
+            selected = backend.select_flight()
+            if selected == flight1:
+                flight1_count += 1
+            elif selected == flight2:
+                flight2_count += 1
+
+        # Avoid div by 0 and handle potential 0 counts
+        ratio = flight2_count / (flight1_count + 1)
+
+        # Used to be ~1, now should be ~10
+        self.assertGreater(ratio, 5.0)
+
+    def test_multi_ad_type_placement_priority(self):
+        # An ad whose ad_types match multiple placements should weight its flight
+        # by the MAX priority across all matching placements, not the first match.
+        for flight in Flight.objects.all():
+            flight.live = False
+            flight.save()
+
+        ad_type_a = get(AdType, has_image=False, slug="a")
+        ad_type_b = get(AdType, has_image=False, slug="b")
+
+        placements = [
+            {"div_id": "a", "ad_type": "a", "priority": 1},
+            {"div_id": "b", "ad_type": "b", "priority": 10},
+        ]
+
+        # Flight with a single ad matching both placements (ad_types a and b)
+        multi_flight = get(
+            Flight,
+            live=True,
+            campaign=self.campaign,
+            sold_clicks=1000,
+            start_date=get_ad_day().date(),
+            end_date=get_ad_day().date() + datetime.timedelta(days=30),
+            pacing_interval=24 * 60 * 60,
+        )
+        multi_ad = get(
+            Advertisement,
+            slug="multi-type-ad",
+            live=True,
+            flight=multi_flight,
+        )
+        multi_ad.ad_types.add(ad_type_a)
+        multi_ad.ad_types.add(ad_type_b)
+
+        # Flight whose ad only matches the low-priority placement
+        single_flight = get(
+            Flight,
+            live=True,
+            campaign=self.campaign,
+            sold_clicks=1000,
+            start_date=get_ad_day().date(),
+            end_date=get_ad_day().date() + datetime.timedelta(days=30),
+            pacing_interval=24 * 60 * 60,
+        )
+        single_ad = get(
+            Advertisement,
+            slug="single-type-ad",
+            live=True,
+            flight=single_flight,
+        )
+        single_ad.ad_types.add(ad_type_a)
+
+        backend = ProbabilisticFlightBackend(
+            request=self.request, placements=placements, publisher=self.publisher
+        )
+
+        # Base weights are equal, so any ratio difference comes from placement priority
+        self.assertEqual(
+            multi_flight.weighted_clicks_needed_this_interval(self.publisher),
+            single_flight.weighted_clicks_needed_this_interval(self.publisher),
+        )
+
+        multi_count = 0
+        single_count = 0
+        iterations = 1000
+
+        for _ in range(iterations):
+            selected = backend.select_flight()
+            if selected == multi_flight:
+                multi_count += 1
+            elif selected == single_flight:
+                single_count += 1
+
+        ratio = multi_count / (single_count + 1)
+
+        # With first-matching-placement semantics the multi flight would get
+        # priority 1 and ratio ~1. With max-across-matching-placements semantics
+        # the multi flight gets priority 10 and ratio should be ~10.
+        self.assertGreater(ratio, 5.0)
+
     def test_publisher_campaign_type_restrictions(self):
         self.campaign.campaign_type = PAID_CAMPAIGN
         self.campaign.save()
@@ -1054,3 +1213,159 @@ class DecisionEngineTests(TestCase):
             super_low.weighted_clicks_needed_this_interval(),
             super_low.sold_clicks * super_low.cpm * overdue_factor,
         )
+
+    def test_get_ad_similarity_weight(self):
+        """Test that similarity-based weighting works correctly."""
+        backend = self.probabilistic_backend
+
+        # Test with no similarity scores
+        weight = backend.get_ad_similarity_weight(self.advertisement1, {})
+        self.assertEqual(weight, 0)
+
+        # Test with low similarity (below threshold)
+        scores = {self.advertisement1.id: 0.4}
+        weight = backend.get_ad_similarity_weight(self.advertisement1, scores)
+        self.assertEqual(weight, 0)
+
+        # Test with medium similarity (0.5+)
+        scores = {self.advertisement1.id: 0.55}
+        weight = backend.get_ad_similarity_weight(self.advertisement1, scores)
+        self.assertEqual(weight, 2)
+
+        # Test with good similarity (0.6+)
+        scores = {self.advertisement1.id: 0.65}
+        weight = backend.get_ad_similarity_weight(self.advertisement1, scores)
+        self.assertEqual(weight, 3)
+
+        # Test with very good similarity (0.7+)
+        scores = {self.advertisement1.id: 0.75}
+        weight = backend.get_ad_similarity_weight(self.advertisement1, scores)
+        self.assertEqual(weight, 4)
+
+        # Test with excellent similarity (0.8+)
+        scores = {self.advertisement1.id: 0.85}
+        weight = backend.get_ad_similarity_weight(self.advertisement1, scores)
+        self.assertEqual(weight, 5)
+
+        # Test with ad not in scores
+        scores = {999: 0.9}
+        weight = backend.get_ad_similarity_weight(self.advertisement1, scores)
+        self.assertEqual(weight, 0)
+
+    def test_takeover_flight(self):
+        """Test that takeover flights are always selected and respect targeting."""
+        # Give basic_flight high priority and plenty of clicks needed
+        self.basic_flight.sold_clicks = 10_000
+        self.basic_flight.priority_multiplier = 100
+        self.basic_flight.save()
+
+        # Tag include_flight as a takeover flight with 0 sold clicks/impressions
+        # to verify it also bypasses pacing/click/impression limits
+        self.include_flight.takeover = True
+        self.include_flight.sold_clicks = 0
+        self.include_flight.sold_impressions = 0
+        self.include_flight.save()
+
+        # Takeover flight is always selected when targeting matches (US)
+        for _ in range(20):
+            self.assertEqual(
+                self.probabilistic_backend.select_flight(), self.include_flight
+            )
+
+        # When targeting does not match (include_flight only targets US, CA, MX),
+        # the takeover flight is filtered out and another eligible flight is chosen
+        self.probabilistic_backend.geolocation = GeolocationData("DE")
+        self.assertIn(
+            self.probabilistic_backend.select_flight(),
+            (self.exclude_flight, self.basic_flight),
+        )
+        self.probabilistic_backend.geolocation = GeolocationData("US")
+
+        # When two flights have takeover=True, one of them is chosen randomly
+        self.cpm_flight.takeover = True
+        self.cpm_flight.save()
+        cpm_ad = get(
+            Advertisement,
+            name="cpm-ad",
+            slug="cpm-ad-slug",
+            link="http://example.com",
+            live=True,
+            image=None,
+            flight=self.cpm_flight,
+        )
+        cpm_ad.ad_types.add(self.ad_type)
+
+        chosen_flights = {self.probabilistic_backend.select_flight() for _ in range(50)}
+        self.assertEqual(chosen_flights, {self.include_flight, self.cpm_flight})
+
+        # Takeover also applies to non-paid campaigns within their campaign type priority
+        self.include_flight.takeover = False
+        self.include_flight.sold_clicks = 100
+        self.include_flight.save()
+        self.cpm_flight.takeover = False
+        self.cpm_flight.save()
+
+        community_campaign = get(
+            Campaign,
+            campaign_type=COMMUNITY_CAMPAIGN,
+            publisher_groups=[self.publisher_group],
+        )
+        community_flight = get(
+            Flight,
+            campaign=community_campaign,
+            live=True,
+            sold_clicks=10_000,
+            start_date=get_ad_day().date(),
+            end_date=get_ad_day().date() + datetime.timedelta(days=30),
+        )
+        community_ad1 = get(
+            Advertisement,
+            name="community-normal",
+            slug="community-normal-ad",
+            image=None,
+            live=True,
+            flight=community_flight,
+        )
+        community_ad1.ad_types.add(self.ad_type)
+
+        community_takeover_flight = get(
+            Flight,
+            campaign=community_campaign,
+            live=True,
+            takeover=True,
+            sold_clicks=0,
+            sold_impressions=0,
+            start_date=get_ad_day().date(),
+            end_date=get_ad_day().date() + datetime.timedelta(days=30),
+        )
+        community_ad2 = get(
+            Advertisement,
+            name="community-takeover",
+            slug="community-takeover-ad",
+            image=None,
+            live=True,
+            flight=community_takeover_flight,
+        )
+        community_ad2.ad_types.add(self.ad_type)
+
+        # Paid flights are still chosen over a community flight with takeover=True
+        self.assertNotIn(
+            self.probabilistic_backend.select_flight(),
+            (community_flight, community_takeover_flight),
+        )
+
+        # When paid flights are disabled, the community takeover flight is always chosen
+        for flight in (
+            self.include_flight,
+            self.cpm_flight,
+            self.exclude_flight,
+            self.basic_flight,
+        ):
+            flight.live = False
+            flight.save()
+
+        self.assertTrue(self.backend.filter_flight(community_takeover_flight))
+        for _ in range(20):
+            self.assertEqual(
+                self.probabilistic_backend.select_flight(), community_takeover_flight
+            )

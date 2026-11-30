@@ -8,8 +8,11 @@ from django_dynamic_fixture import get
 from django_slack.utils import get_backend
 
 from ..constants import HOUSE_CAMPAIGN
+from ..constants import PUBLISHER_HOUSE_CAMPAIGN
 from ..models import AdImpression
+from ..models import Advertisement
 from ..models import AdvertiserImpression
+from ..models import Campaign
 from ..models import DomainImpression
 from ..models import Flight
 from ..models import GeoImpression
@@ -35,8 +38,10 @@ from ..tasks import daily_update_uplift
 from ..tasks import disable_inactive_publishers
 from ..tasks import notify_of_autorenewing_flights
 from ..tasks import notify_of_completed_flights
+from ..tasks import notify_of_daily_traffic_spikes
 from ..tasks import notify_of_first_flight_launched
 from ..tasks import notify_of_publisher_changes
+from ..tasks import refresh_flight_denormalized_totals
 from ..tasks import remove_old_client_ids
 from ..tasks import remove_old_report_data
 from ..tasks import update_previous_day_reports
@@ -140,6 +145,72 @@ class TasksTest(BaseAdModelsTestCase):
 
         self.assertAlmostEqual(self.ad1.sampled_ctr, 100 * (1 / 10))
         self.assertAlmostEqual(self.ad2.sampled_ctr, 100 * (2 / 7))
+
+    def _create_flight_totals_data(self):
+        """Record delivery on the paid flight and on a new publisher house flight."""
+        house_campaign = get(
+            Campaign,
+            advertiser=self.advertiser,
+            campaign_type=PUBLISHER_HOUSE_CAMPAIGN,
+        )
+        house_flight = get(
+            Flight,
+            live=True,
+            campaign=house_campaign,
+            sold_impressions=10_000,
+            cpm=0,
+            start_date=get_ad_day().date(),
+            end_date=get_ad_day().date() + datetime.timedelta(days=30),
+            targeting_parameters={},
+        )
+        house_ad = get(Advertisement, live=True, image=None, flight=house_flight)
+
+        get(
+            AdImpression,
+            advertisement=self.ad1,
+            publisher=self.publisher,
+            date=get_ad_day(),
+            views=20,
+            clicks=2,
+        )
+        get(
+            AdImpression,
+            advertisement=house_ad,
+            publisher=self.publisher,
+            date=get_ad_day(),
+            views=30,
+            clicks=3,
+        )
+
+        return house_flight
+
+    def test_refresh_flight_denormalized_totals(self):
+        house_flight = self._create_flight_totals_data()
+
+        refresh_flight_denormalized_totals()
+
+        self.flight.refresh_from_db()
+        self.assertEqual(self.flight.total_views, 20)
+        self.assertEqual(self.flight.total_clicks, 2)
+
+        # Publisher house flights are skipped by default
+        house_flight.refresh_from_db()
+        self.assertEqual(house_flight.total_views, 0)
+        self.assertEqual(house_flight.total_clicks, 0)
+
+    @override_settings(ADSERVER_COUNT_PUBLISHER_HOUSE_DELIVERY=True)
+    def test_refresh_flight_denormalized_totals_publisher_house(self):
+        house_flight = self._create_flight_totals_data()
+
+        refresh_flight_denormalized_totals()
+
+        self.flight.refresh_from_db()
+        self.assertEqual(self.flight.total_views, 20)
+        self.assertEqual(self.flight.total_clicks, 2)
+
+        house_flight.refresh_from_db()
+        self.assertEqual(house_flight.total_views, 30)
+        self.assertEqual(house_flight.total_clicks, 3)
 
     @override_settings(
         # Use the memory email backend instead of front for testing
@@ -304,6 +375,38 @@ class TasksTest(BaseAdModelsTestCase):
         self.assertEqual(len(mail.outbox), 1)
         self.assertTrue(mail.outbox[0].subject.startswith("Advertising flight wrapup"))
 
+    def test_notify_completed_flights_takeover(self):
+        # Takeover flights don't complete based on clicks/views sold
+        self.flight.takeover = True
+        self.flight.sold_clicks = 0
+        self.flight.sold_impressions = 0
+        self.flight.total_views = 1_000
+        self.flight.total_clicks = 10
+        self.flight.start_date = timezone.now() - datetime.timedelta(days=5)
+        self.flight.end_date = timezone.now() + datetime.timedelta(days=5)
+        self.flight.save()
+        get(
+            Offer,
+            advertisement=self.ad1,
+            publisher=self.publisher,
+            viewed=True,
+            clicked=True,
+        )
+        daily_update_impressions()
+
+        notify_of_completed_flights()
+        self.flight.refresh_from_db()
+        self.assertTrue(self.flight.live)
+
+        # Takeover flights always stop after their end date, even without hard stop
+        self.assertFalse(self.flight.hard_stop)
+        self.flight.end_date = timezone.now() - datetime.timedelta(days=1)
+        self.flight.save()
+
+        notify_of_completed_flights()
+        self.flight.refresh_from_db()
+        self.assertFalse(self.flight.live)
+
     @override_settings(
         # Use the memory email backend instead of front for testing
         FRONT_BACKEND="django.core.mail.backends.locmem.EmailBackend",
@@ -420,6 +523,65 @@ class TasksTest(BaseAdModelsTestCase):
 
         # No messages because it's below the minimum views
         notify_of_publisher_changes(min_views=1000)
+        messages = backend.retrieve_messages()
+        self.assertEqual(len(messages), 0)
+
+    def test_notify_of_daily_traffic_spikes(self):
+        # Publisher changes only apply to paid campaigns
+        self.publisher.allow_paid_campaigns = True
+        self.publisher.save()
+
+        backend = get_backend()
+        backend.reset_messages()
+
+        notify_of_daily_traffic_spikes()
+        messages = backend.retrieve_messages()
+
+        # Shouldn't be any traffic spikes yet
+        self.assertEqual(len(messages), 0)
+
+        yesterday = get_ad_day() - datetime.timedelta(days=1)
+        day_before = yesterday - datetime.timedelta(days=1)
+
+        # Add 1000 views to yesterday
+        for _ in range(100):
+            get(
+                Offer,
+                advertisement=self.ad1,
+                publisher=self.publisher,
+                date=yesterday,
+                viewed=True,
+            )
+
+        # Add 10 views to the day before
+        for _ in range(1):
+            get(
+                Offer,
+                advertisement=self.ad1,
+                publisher=self.publisher,
+                date=day_before,
+                viewed=True,
+            )
+
+        daily_update_impressions(yesterday)
+        daily_update_impressions(day_before)
+
+        backend.reset_messages()
+        # Use smaller min_views for test speed, difference threshold of 2.0 (200% increase)
+        notify_of_daily_traffic_spikes(min_views=100)
+
+        messages = backend.retrieve_messages()
+        self.assertEqual(len(messages), 1, messages)
+        self.assertTrue(
+            '"views" was 100 yesterday and 1 the previous day (+9900.00%)'
+            in messages[0]["text"],
+            messages[0]["text"],
+        )
+
+        backend.reset_messages()
+
+        # No messages because it's below the minimum views
+        notify_of_daily_traffic_spikes(min_views=1000)
         messages = backend.retrieve_messages()
         self.assertEqual(len(messages), 0)
 

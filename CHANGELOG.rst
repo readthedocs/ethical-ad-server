@@ -6,6 +6,214 @@ CHANGELOG
 .. This is included by docs/developer/changelog.rst
 
 
+Version v6.2.0
+--------------
+
+This release adds the concept of a "takeover flight" which is a flight that will be shown to all users on a publisher's site.
+It also adds some changes around counting impressions of publisher house flights which were previously uncounted.
+This release also updated a number of dependencies.
+
+This release contains a migration that is safe to run (adds a field).
+
+:Date: November 11, 2026
+
+ * @ericholscher: Don't end takeover flights early in the nightly completion task (#1308)
+ * @davidfischer: Takeover flights (#1307)
+ * @alexandre-petitjean: Add a setting to count the delivery of publisher house flights (#1306)
+ * @alexandre-petitjean: Add a setting to count the delivery of publisher house flights (#1305)
+ * @davidfischer: The package updates broke the tests (#1303)
+ * @github-actions[bot]: Dependencies: all packages updated via uv lock (#1300)
+ * @dependabot[bot]: Bump aiohttp from 3.14.3 to 3.14.4 (#1299)
+ * @dependabot[bot]: Bump handlebars from 4.7.9 to 4.7.10 (#1298)
+ * @davidfischer: Uv lock update (#1296)
+ * @dependabot[bot]: Bump multidict from 6.7.1 to 6.9.1 (#1295)
+ * @github-actions[bot]: Dependencies: all packages updated via uv lock (#1287)
+
+
+Version v6.1.2
+--------------
+
+Fix a customer ETL issue related to the refactor in v6.1.0
+
+:Date: October 2, 2026
+
+ * @davidfischer: ETL Refactor fix (#1289)
+ * @dependabot[bot]: Bump virtualenv from 21.7.4 to 21.7.12 (#1286)
+
+
+Version v6.1.1
+--------------
+
+Fix an issue not caught in dev/test.
+
+:Date: September 30, 2026
+
+ * @davidfischer: Fix bid rate type (#1284)
+
+
+Version v6.1.0
+--------------
+
+A few minor bug fixes and add CORS permissions to the decision endpoint.
+
+:Date: September 30, 2026
+
+ * @davidfischer: Fix publisher bid rate (#1280)
+ * @davidfischer: Stripe permission fix (#1279)
+ * @davidfischer: Add CORS to the decision endpoint (#1251)
+
+
+Version v6.0.1
+--------------
+
+Fix for a dependency problem in v6.0.0.
+
+:Date: September 1, 2026
+
+ * @davidfischer: Add back Azure storage (#1273)
+
+
+Version v6.0.0
+--------------
+
+This release moved a number of features that were previously private code
+into this public repository. These changes add a new app (`adserver.etl`)
+that contains ETL code for aggregating data and generating reports.
+Specifically, daily aggregation tasks will create parquet files in cloud storage,
+and reports will rely on this instead of querying the database directly.
+This offers performance improvements and allows for more complex reporting queries.
+
+This release also added some new API read-only reporting endpoints for advertisers.
+
+:Date: September 1, 2026
+
+ * @davidfischer: Move ETL code to public repository (#1260)
+ * @ericholscher: Add read-only flight and advertisement APIs (#1264)
+ * @ericholscher: Sort disabled ads on flight detail by recently updated (#1263)
+ * @dependabot[bot]: Bump sqlparse from 0.5.5 to 0.6.0 (#1262)
+ * @davidfischer: Move ETL code to public repository (#1260)
+ * @davidfischer: Add a daily aggregation health check (#1257)
+ * @ericholscher: Add geo and publisher breakdown reports to the advertiser API (#1237)
+
+
+Version v5.44.0
+---------------
+
+The big change in this release was to upgrade to Node v24.
+Other changes include a few minor bug fixes and dependency updates.
+
+:Date: August 14, 2026
+
+ * @ericholscher: Add validation for Stripe transfer ID in publisher payout (#1259)
+ * @davidfischer: Add celerybeat monthly task for offers aggregation (#1258)
+ * @davidfischer: Show traffic cap to staff (#1256)
+ * @dependabot[bot]: Bump aiohttp from 3.14.1 to 3.14.3 (#1254)
+ * @dependabot[bot]: Bump cryptography from 49.0.0 to 50.0.0 (#1253)
+ * @davidfischer: Upgrade JS to Node v24 (#1252)
+ * @dependabot[bot]: Bump fast-uri from 3.1.0 to 3.1.5 (#1249)
+ * @github-actions[bot]: Dependencies: all packages updated via uv lock (#1248)
+ * @dependabot[bot]: Bump postcss from 8.5.8 to 8.5.25 (#1247)
+ * @davidfischer: Add ability to ratelimit ASNs (#1246)
+ * @dependabot[bot]: Bump setuptools from 82.0.1 to 83.0.0 (#1245)
+ * @dependabot[bot]: Bump fast-uri from 3.1.0 to 3.1.4 (#1244)
+ * @dependabot[bot]: Bump svgo from 4.0.1 to 4.0.2 (#1243)
+ * @dependabot[bot]: Bump immutable from 4.3.8 to 4.3.9 (#1242)
+ * @dependabot[bot]: Bump pillow from 12.2.0 to 12.3.0 (#1241)
+ * @davidfischer: Add flight budget totals to the list view (#1240)
+ * @dependabot[bot]: Bump fast-uri from 3.1.0 to 3.1.2 (#1219)
+ * @dependabot[bot]: Bump postcss from 8.5.8 to 8.5.14 (#1217)
+
+
+Version v5.43.0
+---------------
+
+This release had a number of dependency updates and minor bug fixes.
+
+:Date: July 1, 2026
+
+ * @github-actions[bot]: Dependencies: all packages updated via uv lock (#1238)
+ * @ericholscher: Link the dashboard back to the API docs and website (settings-driven) (#1236)
+ * @davidfischer: Slight tweak to bot rules (#1230)
+ * @davidfischer: Upgrade django to 5.2.14 (#1225)
+ * @davidfischer: Pin GHA workflows (#1224)
+ * @ericholscher: Fix staff payout paid filter to check status, not existence (#1223)
+ * @ericholscher: Exclude $ from copied amount in staff payout finish view (#1222)
+ * @dependabot[bot]: Bump urllib3 from 2.6.3 to 2.7.0 (#1221)
+ * @ericholscher: Pin prompt-toolkit>=3.0.43 to fix TypeError on Python 3.12 (#1206)
+
+
+Version v5.42.0
+---------------
+
+This release had some minor improvements and dependency updates.
+It also added some additional notifications on publisher traffic spikes.
+
+:Date: May 8, 2026
+
+ * @davidfischer: Notify on large daily publisher traffic spikes (#1216)
+ * @davidfischer: Applebot detection fix (#1215)
+ * @github-actions[bot]: Dependencies: all packages updated via uv lock (#1214)
+ * @dependabot[bot]: Bump lxml from 6.0.2 to 6.1.0 (#1213)
+ * @davidfischer: Updated RTD uv configs (#1212)
+ * @ericholscher: Test multi-ad-type placement priority weighting logic (#1211)
+
+
+Version v5.41.0
+---------------
+
+This release attempts to fix a minor performance degradation in v5.40.0.
+It also adds retries to the daily reports.
+
+:Date: April 20, 2026
+
+ * @davidfischer: Improve placement priority performance (#1209)
+ * @davidfischer: Add retries to the daily reports (#1208)
+
+
+Version v5.40.0
+---------------
+
+This release re-introduces flight priority (removed in v5.36.1).
+There were also some minor dependency updates.
+
+:Date: April 16, 2026
+
+ * @davidfischer: Re-introduce flight priority again (#1205)
+
+
+Version v5.39.1
+---------------
+
+This release fixes an edge case around niche weights (which were introduced in v5.39.0).
+
+:Date: April 8, 2026
+
+ * @davidfischer: Hotfix for niche weights (#1200)
+
+
+Version v5.39.0
+---------------
+
+The large change in this release was to prioritize ad selection using embeddings if available.
+This doesn't change how advertisers/flights are selected, but just attempts to choose the best ad from an advertiser's flight
+based on similarity to the page content.
+This release also had minor dependency updates.
+
+:Date: April 8, 2026
+
+ * @dependabot[bot]: Bump django from 5.2.12 to 5.2.13 (#1197)
+ * @dependabot[bot]: Bump pygments from 2.19.2 to 2.20.0 (#1192)
+ * @dependabot[bot]: Bump cryptography from 46.0.5 to 46.0.6 (#1191)
+ * @davidfischer: Frontend deps update March 2026 (#1190)
+ * @dependabot[bot]: Bump serialize-javascript, terser-webpack-plugin and css-minimizer-webpack-plugin (#1189)
+ * @dependabot[bot]: Bump handlebars from 4.7.8 to 4.7.9 (#1188)
+ * @dependabot[bot]: Bump picomatch from 2.3.1 to 2.3.2 (#1183)
+ * @dependabot[bot]: Bump svgo from 2.8.0 to 2.8.2 (#1163)
+ * @dependabot[bot]: Bump immutable from 4.3.5 to 4.3.8 (#1161)
+ * @ericholscher: Add similarity-based ad prioritization using embeddings (#1127)
+
+
+
 Version v5.38.0
 ---------------
 

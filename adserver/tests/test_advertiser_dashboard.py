@@ -222,6 +222,67 @@ class TestAdvertiserDashboardViews(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertNotContains(response, "Request a new flight")
 
+        # Test that single flight does not show total budget row
+        self.assertNotContains(response, "Total")
+
+        # Add another flight in the same state (Current)
+        get(
+            Flight,
+            name="Test Flight 2",
+            slug="test-flight-2",
+            campaign=self.campaign,
+            live=True,
+            cpc=1.5,
+            sold_clicks=1000,
+            start_date=get_ad_day().date() - datetime.timedelta(days=1),
+        )
+
+        response = self.client.get(url)
+        # self.flight is 2000 clicks * 2.0 CPC = $4,000.00
+        # flight2 is 1000 clicks * 1.5 CPC = $1,500.00
+        # Total = $5,500.00
+        self.assertContains(response, "$4,000.00")
+        self.assertContains(response, "$1,500.00")
+        self.assertContains(response, "Total")
+        self.assertContains(response, "$5,500.00")
+
+    def test_flight_list_total_budget_rounding(self):
+        """Total budget matches the sum of displayed rounded flight budgets."""
+        url = reverse("flight_list", kwargs={"advertiser_slug": self.advertiser.slug})
+        self.client.force_login(self.user)
+
+        # Create 4 upcoming CPM flights whose sold_impressions were truncated from
+        # whole-dollar budgets ($64k, $40k, $12k, $4k) at $5.10 CPM.
+        # Each flight's unrounded projected_total_value() is slightly under the
+        # whole dollar (within half a cent), so each displays as .00 individually,
+        # while their unrounded sum is 119999.991 (which would round to $119,999.99).
+        cpm = 5.10
+        start_date = get_ad_day().date() + datetime.timedelta(days=10)
+        end_date = get_ad_day().date() + datetime.timedelta(days=40)
+        for idx, budget in enumerate((64000, 40000, 12000, 4000), start=1):
+            get(
+                Flight,
+                name=f"Upcoming CPM Flight {idx}",
+                slug=f"upcoming-cpm-flight-{idx}",
+                campaign=self.campaign,
+                live=True,
+                cpc=0,
+                sold_clicks=0,
+                cpm=cpm,
+                sold_impressions=int(budget * 1000 / cpm),
+                start_date=start_date,
+                end_date=end_date,
+            )
+
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "$64,000.00")
+        self.assertContains(response, "$40,000.00")
+        self.assertContains(response, "$12,000.00")
+        self.assertContains(response, "$4,000.00")
+        self.assertContains(response, "$120,000.00")
+        self.assertNotContains(response, "$119,999.99")
+
     def test_flight_detail_view(self):
         url = reverse(
             "flight_detail",
@@ -262,6 +323,39 @@ class TestAdvertiserDashboardViews(TestCase):
         response = self.client.get(url)
         self.assertEqual(response.status_code, 200)
         self.assertNotContains(response, "Create advertisement")
+
+    def test_flight_detail_view_ad_ordering(self):
+        url = reverse(
+            "flight_detail",
+            kwargs={
+                "advertiser_slug": self.advertiser.slug,
+                "flight_slug": self.flight.slug,
+            },
+        )
+
+        self.client.force_login(self.user)
+
+        self.ad3.live = True
+        self.ad3.save()
+
+        # Disable ad1 and then ad2 - ad2 is the most recently updated
+        self.ad1.live = False
+        self.ad1.save()
+        self.ad2.live = False
+        self.ad2.save()
+
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(list(response.context["live_ads"]), [self.ad3])
+
+        # Disabled ads are sorted by most recently updated, not alphabetically
+        self.assertEqual(list(response.context["disabled_ads"]), [self.ad2, self.ad1])
+
+        # Updating ad1 moves it to the top of the disabled list
+        self.ad1.save()
+
+        response = self.client.get(url)
+        self.assertEqual(list(response.context["disabled_ads"]), [self.ad1, self.ad2])
 
     def test_flight_detail_metadata(self):
         url = reverse(
@@ -322,6 +416,18 @@ class TestAdvertiserDashboardViews(TestCase):
         self.assertContains(resp, "Exclude domains")
         self.assertContains(resp, "Mobile traffic: exclude")
         self.assertContains(resp, "Days: Saturday, Sunday")
+
+        # Non-staff user should not see traffic cap even if set
+        self.flight.traffic_cap = {"countries": {"US": 0.5}}
+        self.flight.save()
+
+        resp = self.client.get(url)
+        self.assertNotContains(resp, "Traffic cap")
+
+        # Staff user should see traffic cap
+        self.client.force_login(self.staff_user)
+        resp = self.client.get(url)
+        self.assertContains(resp, "Traffic cap")
 
     def test_flight_create_view(self):
         url = reverse(
@@ -792,6 +898,36 @@ class TestAdvertiserDashboardViews(TestCase):
         resp = self.client.post(url, data=data, follow=True)
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, "Successfully setup a new")
+
+        # Modeled on a CPM flight rounds sold_impressions to the nearest integer
+        cpm_flight = get(
+            Flight,
+            name="Old CPM Flight",
+            slug="old-cpm-flight",
+            campaign=self.campaign,
+            live=False,
+            cpc=0,
+            sold_clicks=0,
+            cpm=5.95,
+            sold_impressions=672269,
+            targeting_parameters={},
+            start_date=today - datetime.timedelta(days=30),
+            end_date=today - datetime.timedelta(days=1),
+        )
+        cpm_data = {
+            **data,
+            "name": "Renewed CPM Flight",
+            "budget": "4000",
+        }
+        resp = self.client.post(
+            url + "?old_flight=" + cpm_flight.slug + "&next=step-2",
+            data=cpm_data,
+            follow=True,
+        )
+        self.assertEqual(resp.status_code, 200)
+        renewed_cpm_flight = Flight.objects.get(name="Renewed CPM Flight")
+        # 4000 * 1000 / 5.95 = 672268.9075... -> rounds to 672269 (not truncated to 672268)
+        self.assertEqual(renewed_cpm_flight.sold_impressions, 672269)
 
     def test_ad_detail_view(self):
         url = reverse(

@@ -1,16 +1,20 @@
 [project]
 name = "ethical-ad-server"
-version = "0.1.0"
+version = "6.1.2"
 description = "Ethical Ad Server"
 requires-python = ">=3.12, <3.13"
 dependencies = [
     # Django itself and its requirements
-    "Django>=5.2,<5.3",
+    "django>=5.2, <5.3",
     "pytz",
 
     # Asynchronous tasks
     # Celery <5.5 has a stability issue the redis broker: https://github.com/celery/celery/issues/8030
     "celery[redis]==5.5.0rc1",
+
+    # Celery depends on prompt-toolkit via click-repl
+    # Versions <3.0.43 pass coroutines to asyncio.wait() which raises TypeError on Python 3.12+
+    "prompt-toolkit>=3.0.43",
 
     # Static files
     "whitenoise",
@@ -76,6 +80,10 @@ dependencies = [
     # Used until UUID7 is in the Python stdlib (3.14 or 3.15)
     # https://github.com/python/cpython/pull/121119
     "uuid_utils>=0.9.0,<1.0.0",
+
+    # DuckDB and Ibis for ETL and reporting analytics
+    "duckdb>=1.4.5",
+    "ibis-framework[duckdb,postgres]>=12.0.0",
 ]
 
 [project.optional-dependencies]
@@ -97,8 +105,9 @@ production = [
     # Hiredis is a faster Redis client implementation in C
     "django-redis[hiredis]",
 
-    # Upload files to cloud storage (Azure)
-    "django-storages[azure, s3]",
+    # Upload files to cloud storage (S3/Azure)
+    "django-storages[s3, azure]",
+    "boto3>=1.40",
 
     # Logging and monitoring
     "newrelic",
@@ -132,18 +141,10 @@ analyzer = [
     # but we need to make sure lxml.html.clean is installed too
     "lxml[html_clean]",
 
-    # ETL Pipeline
-    "duckdb>=1.1.0,<1.2",
-    "adlfs==2024.12.0",
-    "boto3>=1.40",
-
     # Machine learning production requirements
     # Postgres & Postgres vector support
     "pgvector",
-
-    # Numpy v2 has some breaking changes (for now)
-    # https://github.com/explosion/thinc/issues/939
-    "numpy<2",
+    "numpy",
 
     # Language detection for spam detection and other filtering
     "langdetect",
@@ -174,7 +175,7 @@ dev = [
     "pytest-django",
     "django-dynamic-fixture",
     "responses>=0.25.3,<1",
-    "urllib3>=2.2.2,<3",
+    "urllib3>=2.7.0,<3",
 
     # Used to keep things up-to-date
     "django-upgrade",
@@ -209,10 +210,11 @@ target-version = "py312"
 
 [tool.ruff.lint]
 # Enable:
-#  Pyflakes (`F`)
-#  pycodestyle (`E`) error codes.
-#  isort (`I`) import sorting
-select = ["E4", "E7", "E9", "F", "I"]
+#  Pyflakes (`F`): https://docs.astral.sh/ruff/rules/#pyflakes-f
+#  pycodestyle (`E`, `W`): https://docs.astral.sh/ruff/rules/#pycodestyle-e-w
+#  isort (`I`) import sorting: https://docs.astral.sh/ruff/rules/#isort-i
+#  flake8-bandit (`S`) security checks: https://docs.astral.sh/ruff/rules/#flake8-bandit-s
+select = ["E", "W", "F", "I", "S"]
 
 [tool.ruff.lint.isort]
 # https://docs.astral.sh/ruff/settings/#lintisort
@@ -222,7 +224,16 @@ lines-after-imports = 2
 
 # Ignore `F405` (import *) in config files
 [tool.ruff.lint.per-file-ignores]
+# Ignore line-too-long. Using ruff for formatting
+"*" = ["E501"]
 "config/settings/*" = ["F405"]
+# Ignore security checks in tests
+"**/tests.py" = ["S"]
+"**/test_*.py" = ["S"]
+# Pseudo-random is OK in this case (S311)
+"adserver/decisionengine/backends.py" = ["S311"]
+# Only trusted users call this command
+"adserver/management/commands/archive_offers.py" = ["S108", "S608", "S603", "S607"]
 
 
 # Run all tests with `tox`
@@ -237,7 +248,9 @@ env_list = ["coverage", "styles", "migrations", "docs"]
 description = "Run the full test suite under {base_python}"
 runner = "uv-venv-lock-runner"
 base_python = ["python3.12"]
-setenv = { DJANGO_SETTINGS_MODULE = "config.settings.testing", DJANGO_SETTINGS_SKIP_LOCAL = "True" }
+# We set `UV_FROZEN=true` to ensure the lockfile isn't changed by tests
+uv_sync_locked = false
+setenv = { DJANGO_SETTINGS_MODULE = "config.settings.testing", DJANGO_SETTINGS_SKIP_LOCAL = "True", UV_FROZEN="true" }
 
 [tool.tox.env.py3]
 description = "Run specific unit tests without coverage"

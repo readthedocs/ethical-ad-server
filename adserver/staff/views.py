@@ -3,6 +3,7 @@
 import datetime
 import json
 import logging
+import math
 
 import requests
 import stripe
@@ -24,6 +25,7 @@ from djstripe.models import Transfer
 
 from adserver.utils import generate_publisher_payout_data
 
+from ..constants import EMAILED
 from ..constants import PAID
 from ..constants import PAYOUT_PAYPAL
 from ..constants import PAYOUT_STRIPE
@@ -95,10 +97,23 @@ class PublisherPayoutView(StaffUserMixin, TemplateView):
     * first: Show only payouts for the first time
     * paid: Show only payouts that have already been paid
     * publisher: Filter to a specific publisher
-    * payout_method: Filter to a specific payout method
+    * payout_method: Filter to a specific payout method,
+      or ``non-stripe`` for every method except Stripe.
+      This lets staff run Stripe payouts and non-Stripe payouts as separate phases.
+    * min_change: Only show payouts that changed by at least this percent vs. last month
+    * max_change: Only show payouts that changed by at most this percent vs. last month
+    * sort: Sort by percent changed (``change``, ``-change``, or ``abs_change``)
     """
 
+    SORT_OPTIONS = (
+        ("", _("Default")),
+        ("-change", _("% change (high to low)")),
+        ("change", _("% change (low to high)")),
+        ("abs_change", _("Largest change (+/-)")),
+    )
+
     template_name = "adserver/staff/publisher-payout-list.html"
+    NON_STRIPE = "non-stripe"
     # Cache for 24 hours so we can finish payouts
     CACHE_SECONDS = 3600 * 24
 
@@ -109,11 +124,18 @@ class PublisherPayoutView(StaffUserMixin, TemplateView):
         first = self.request.GET.get("first", "")
         paid = self.request.GET.get("paid", "")
         payout_method = self.request.GET.get("payout_method", "")
+        min_change = self._parse_float(self.request.GET.get("min_change"))
+        max_change = self._parse_float(self.request.GET.get("max_change"))
+        sort = self.request.GET.get("sort", "")
+        if sort not in dict(self.SORT_OPTIONS):
+            sort = ""
 
         queryset = Publisher.objects.filter(skip_payouts=False)
         if publisher_slug:
             queryset = queryset.filter(slug__startswith=publisher_slug)
-        if payout_method:
+        if payout_method == self.NON_STRIPE:
+            queryset = queryset.exclude(payout_method=PAYOUT_STRIPE)
+        elif payout_method:
             queryset = queryset.filter(payout_method=payout_method)
 
         payouts = {}
@@ -140,10 +162,9 @@ class PublisherPayoutView(StaffUserMixin, TemplateView):
             if not report and not current_payout:
                 continue
 
-            if (paid == "True" and current_payout is None) or (
-                paid == "False" and current_payout is not None
-            ):
-                # Filter by ``paid``, allowing for 3 states (''=all, False=not first, True=first)
+            is_paid = current_payout is not None and current_payout.status == PAID
+            if (paid == "True" and not is_paid) or (paid == "False" and is_paid):
+                # Filter by ``paid``, allowing for 3 states (''=all, False=not paid, True=paid)
                 continue
 
             if (first == "True" and data["first"] is False) or (
@@ -189,7 +210,19 @@ class PublisherPayoutView(StaffUserMixin, TemplateView):
                 ) * 100
                 payout_context["change"] = change_percent
 
+            change = payout_context.get("change")
+            if (min_change is not None or max_change is not None) and change is None:
+                # When filtering by change, skip publishers with nothing to compare
+                continue
+            if min_change is not None and change < min_change:
+                continue
+            if max_change is not None and change > max_change:
+                continue
+
             payouts[publisher] = payout_context
+
+        if sort:
+            payouts = dict(sorted(payouts.items(), key=self._sort_key(sort)))
 
         context["payouts"] = payouts
         # Filtering options
@@ -197,9 +230,44 @@ class PublisherPayoutView(StaffUserMixin, TemplateView):
         context["paid"] = paid
         context["publisher_slug"] = publisher_slug
         context["payout_method"] = payout_method
+        context["min_change"] = (
+            "" if min_change is None else self.request.GET["min_change"]
+        )
+        context["max_change"] = (
+            "" if max_change is None else self.request.GET["max_change"]
+        )
+        context["sort"] = sort
+        context["sort_options"] = self.SORT_OPTIONS
         context["boolean_options"] = [["", "---"], ["True", "True"], ["False", "False"]]
-        context["payout_method_options"] = list(PUBLISHER_PAYOUT_METHODS)
+        context["payout_method_options"] = [
+            *PUBLISHER_PAYOUT_METHODS,
+            (self.NON_STRIPE, _("Everything except Stripe")),
+        ]
         return context
+
+    @staticmethod
+    def _parse_float(value):
+        try:
+            value = float(value)
+        except (TypeError, ValueError):
+            return None
+        return value if math.isfinite(value) else None
+
+    @staticmethod
+    def _sort_key(sort):
+        """Return a sort key for payout items; payouts with no change always sort last."""
+
+        def key(item):
+            change = item[1].get("change")
+            if change is None:
+                return (1, 0)
+            if sort == "-change":
+                return (0, -change)
+            if sort == "abs_change":
+                return (0, -abs(change))
+            return (0, change)
+
+        return key
 
 
 class PublisherStartPayoutView(StaffUserMixin, FormView):
@@ -226,7 +294,35 @@ class PublisherStartPayoutView(StaffUserMixin, FormView):
         initial["payout_method"] = self.publisher.get_payout_method_display()
         return initial
 
+    def get(self, request, *args, **kwargs):
+        publisher = get_object_or_404(Publisher, slug=self.kwargs["publisher_slug"])
+        return self.redirect_if_started(publisher) or super().get(
+            request, *args, **kwargs
+        )
+
+    def redirect_if_started(self, publisher):
+        """Redirect if this month's payout was already emailed or paid."""
+        today = timezone.now()
+        payout = publisher.payouts.filter(
+            date__month=today.month, date__year=today.year, status__in=(EMAILED, PAID)
+        ).last()
+        if not payout:
+            return None
+        messages.warning(
+            self.request,
+            _("A payout for %(publisher)s was already started this month (%(status)s).")
+            % {"publisher": publisher.name, "status": payout.get_status_display()},
+        )
+        if payout.status == EMAILED:
+            return redirect("staff-finish-publisher-payout", publisher.slug)
+        return redirect("staff-publisher-payouts")
+
     def form_valid(self, form):
+        # Lock the publisher so a resubmit or double click can't email twice
+        publisher = Publisher.objects.select_for_update().get(pk=self.publisher.pk)
+        if response := self.redirect_if_started(publisher):
+            return response
+
         self.object = form.save()
         result = super().form_valid(form)
         messages.success(
@@ -286,13 +382,31 @@ class PublisherFinishPayoutView(StaffUserMixin, DetailView):
         return context
 
     def post(self, request, *args, **kwargs):
-        self.get_object()
+        self.publisher = get_object_or_404(
+            Publisher, slug=self.kwargs["publisher_slug"]
+        )
+        # Pay only the payout shown on the page, never "the latest unpaid one",
+        # so a resubmitted form can't pay a different (stale) payout.
+        self.payout = get_object_or_404(
+            self.publisher.payouts.select_for_update(),
+            pk=request.POST.get("payout_id"),
+        )
+        if self.payout.status == PAID:
+            messages.warning(
+                request, _("This payout was already paid. Nothing was paid again.")
+            )
+            return redirect(self.payout.get_absolute_url())
 
         # Automatically handle payout via Stripe
         if self.payout.method == PAYOUT_STRIPE and self.request.POST.get(
             "stripe-payout-confirm"
         ):
             transfer = self.pay_via_stripe_connect(self.payout)
+            if not transfer or not transfer.id:
+                raise RuntimeError(
+                    f"No Stripe transfer ID for payout {self.payout.pk}. "
+                    f"Not marking the payout as paid."
+                )
             self.payout.note = f"Stripe Transfer: { transfer.id }"
             messages.success(self.request, _("Successfully paid via Stripe Connect"))
         elif self.payout.method == PAYOUT_PAYPAL and self.request.POST.get(
@@ -319,7 +433,11 @@ class PublisherFinishPayoutView(StaffUserMixin, DetailView):
             amount=amount,
             currency="usd",
             destination=publisher.djstripe_account.id,
-            transfer_group=f"PublisherPayout-{ self.payout.id }",
+            transfer_group=f"PublisherPayout-{payout.id}",
+            # A request option (sent as the Idempotency-Key header), not a Transfer param.
+            # Prevents a duplicate transfer if this request is retried or resubmitted.
+            # https://docs.stripe.com/api/idempotent_requests
+            idempotency_key=f"publisher-payout-{payout.id}",
         )
         return Transfer.sync_from_stripe_data(xfer)
 
@@ -351,7 +469,9 @@ class PublisherFinishPayoutView(StaffUserMixin, DetailView):
 
         # Get an OAuth token
         # Raises an error on a PayPal failure
-        resp = requests.post(oauth_url, data=payload, headers=headers, auth=auth)
+        resp = requests.post(
+            oauth_url, data=payload, headers=headers, auth=auth, timeout=5
+        )
         resp.raise_for_status()
         access_token = resp.json()["access_token"]
 
@@ -381,7 +501,9 @@ class PublisherFinishPayoutView(StaffUserMixin, DetailView):
                 },
             ],
         }
-        resp = requests.post(payout_url, data=json.dumps(payload), headers=headers)
+        resp = requests.post(
+            payout_url, data=json.dumps(payload), headers=headers, timeout=5
+        )
         resp.raise_for_status()
 
         return resp.json()["batch_header"]["payout_batch_id"]

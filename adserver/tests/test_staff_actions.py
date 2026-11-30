@@ -1,6 +1,7 @@
 import tempfile
 from datetime import datetime as dt
 from datetime import timedelta
+from unittest.mock import Mock
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -24,6 +25,7 @@ from ..models import PublisherGroup
 from ..models import PublisherPayout
 from ..staff.forms import CreateAdvertiserForm
 from ..staff.forms import CreatePublisherForm
+from ..staff.views import PublisherFinishPayoutView
 from ..tasks import daily_update_impressions
 from ..tasks import daily_update_publishers
 from .common import ONE_PIXEL_PNG_BYTES
@@ -334,6 +336,148 @@ class PublisherPayoutTests(TestCase):
         self.assertContains(list_response, "<td>$70.00</td>")
         self.assertContains(list_response, f"<span>{self.publisher1.name}</span>")
 
+    def test_list_view_change_sort_and_filter(self):
+        url = reverse("staff-publisher-payouts")
+        self.client.force_login(self.staff_user)
+        cache.clear()
+        self.addCleanup(cache.clear)
+
+        last_month = timezone.now().replace(day=1) - timedelta(days=1)
+        self.publisher2.created = last_month
+        self.publisher2.save()
+
+        # Publisher 2 also earns $70 this cycle
+        for x in range(50):
+            get(
+                Offer,
+                advertisement=self.ad1,
+                publisher=self.publisher2,
+                viewed=True,
+                clicked=True,
+                date=last_month,
+            )
+        daily_update_impressions(day=last_month)
+        daily_update_publishers(day=last_month)
+
+        # Last month's payouts: publisher1 +40% ($50 -> $70), publisher2 -50% ($140 -> $70)
+        get(
+            PublisherPayout,
+            status="paid",
+            publisher=self.publisher1,
+            amount=50,
+            date=last_month,
+        )
+        get(
+            PublisherPayout,
+            status="paid",
+            publisher=self.publisher2,
+            amount=140,
+            date=last_month,
+        )
+
+        def publishers(response):
+            return [pub.pk for pub in response.context["payouts"]]
+
+        pub1, pub2 = self.publisher1.pk, self.publisher2.pk
+
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "40.00%")
+        self.assertContains(response, "-50.00%")
+        self.assertEqual(response.context["payouts"][self.publisher1]["change"], 40)
+
+        # Sorting
+        response = self.client.get(url + "?sort=-change")
+        self.assertEqual(publishers(response), [pub1, pub2])
+        response = self.client.get(url + "?sort=change")
+        self.assertEqual(publishers(response), [pub2, pub1])
+        response = self.client.get(url + "?sort=abs_change")
+        self.assertEqual(publishers(response), [pub2, pub1])
+        # Invalid sort falls back to the default
+        response = self.client.get(url + "?sort=bogus")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["sort"], "")
+
+        # Filtering
+        response = self.client.get(url + "?min_change=0")
+        self.assertEqual(publishers(response), [pub1])
+        response = self.client.get(url + "?max_change=0")
+        self.assertEqual(publishers(response), [pub2])
+        response = self.client.get(url + "?min_change=-60&max_change=50")
+        self.assertEqual(sorted(publishers(response)), sorted([pub1, pub2]))
+        response = self.client.get(url + "?min_change=50")
+        self.assertEqual(publishers(response), [])
+        # Invalid values are ignored
+        response = self.client.get(url + "?min_change=abc&max_change=nan")
+        self.assertEqual(sorted(publishers(response)), sorted([pub1, pub2]))
+
+    def test_list_view_change_filter_excludes_missing_change(self):
+        """Publishers with no previous payout are excluded when filtering by change."""
+        url = reverse("staff-publisher-payouts")
+        self.client.force_login(self.staff_user)
+        cache.clear()
+        self.addCleanup(cache.clear)
+
+        response = self.client.get(url)
+        self.assertContains(response, f"<span>{self.publisher1.name}</span>")
+
+        response = self.client.get(url + "?min_change=-100")
+        self.assertNotContains(response, f"<span>{self.publisher1.name}</span>")
+
+        # Sorting keeps publishers without a change
+        response = self.client.get(url + "?sort=-change")
+        self.assertContains(response, f"<span>{self.publisher1.name}</span>")
+
+    def test_list_view_payout_method_phases(self):
+        """Stripe and non-Stripe payouts can be listed separately."""
+        url = reverse("staff-publisher-payouts")
+        self.client.force_login(self.staff_user)
+        name = f"<span>{self.publisher1.name}</span>"
+
+        self.publisher1.payout_method = "stripe"
+        self.publisher1.save()
+
+        response = self.client.get(url + "?payout_method=stripe")
+        self.assertContains(response, name)
+        response = self.client.get(url + "?payout_method=non-stripe")
+        self.assertNotContains(response, name)
+        self.assertContains(response, "Everything except Stripe")
+
+        self.publisher1.payout_method = "paypal"
+        self.publisher1.save()
+
+        response = self.client.get(url + "?payout_method=stripe")
+        self.assertNotContains(response, name)
+        response = self.client.get(url + "?payout_method=non-stripe")
+        self.assertContains(response, name)
+        self.assertContains(
+            response, '<option value="non-stripe" selected>', html=False
+        )
+
+    def test_list_view_paid_filter_with_emailed_payout(self):
+        """An emailed-but-not-paid payout should count as unpaid, not paid."""
+        url = reverse("staff-publisher-payouts")
+        self.client.force_login(self.staff_user)
+
+        # Simulate the staff having sent the payout email for this cycle.
+        get(
+            PublisherPayout,
+            status="emailed",
+            publisher=self.publisher1,
+            amount=70,
+            date=timezone.now(),
+        )
+
+        # paid=False should still include the publisher (the payout was emailed but not paid).
+        list_response = self.client.get(url + "?paid=False")
+        self.assertEqual(list_response.status_code, 200)
+        self.assertContains(list_response, f"<span>{self.publisher1.name}</span>")
+
+        # paid=True should NOT include the publisher (not yet paid).
+        list_response = self.client.get(url + "?paid=True")
+        self.assertEqual(list_response.status_code, 200)
+        self.assertNotContains(list_response, f"<span>{self.publisher1.name}</span>")
+
     @override_settings(
         # Use the memory email backend instead of front for testing
         FRONT_BACKEND="django.core.mail.backends.locmem.EmailBackend",
@@ -371,6 +515,12 @@ class PublisherPayoutTests(TestCase):
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(mail.outbox[0].subject, "Test subject")
 
+        # Resubmitting doesn't send a second email or create a second payout
+        post_response = self.client.post(start_url, data=data, follow=True)
+        self.assertContains(post_response, "already started this month")
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(self.publisher1.payouts.count(), 1)
+
     def test_finish_view(self):
         self.client.force_login(self.staff_user)
 
@@ -406,16 +556,71 @@ class PublisherPayoutTests(TestCase):
         finish_response = self.client.get(finish_url)
         self.assertEqual(finish_response.status_code, 200)
         self.assertContains(finish_response, self.payout3.get_status_display())
-        self.assertContains(finish_response, "$99")
+        self.assertContains(finish_response, '$<span id="payout-amount">99.00</span>')
         # Verify individual copy buttons are present
         self.assertContains(finish_response, "copy-btn")
         self.assertContains(finish_response, 'data-copy-target="payout-amount"')
         self.assertContains(finish_response, 'data-copy-target="payout-subject"')
 
-        post_response = self.client.post(finish_url)
+        post_response = self.client.post(
+            finish_url, data={"payout_id": self.payout3.pk}
+        )
         self.assertEqual(post_response.status_code, 302)
         # requery to get new object
         self.assertEqual(PublisherPayout.objects.get(pk=self.payout3.pk).status, "paid")
+
+        # Resubmitting doesn't pay the older unpaid payouts
+        post_response = self.client.post(
+            finish_url, data={"payout_id": self.payout3.pk}, follow=True
+        )
+        self.assertContains(post_response, "already paid")
+        self.assertEqual(
+            PublisherPayout.objects.get(pk=self.payout2.pk).status, "emailed"
+        )
+
+    def test_finish_view_stripe_payout(self):
+        self.client.force_login(self.staff_user)
+
+        payout = get(
+            PublisherPayout,
+            status="emailed",
+            publisher=self.publisher1,
+            amount=55,
+            date=timezone.now(),
+            method="stripe",
+        )
+        finish_url = reverse(
+            "staff-finish-publisher-payout",
+            kwargs=dict(publisher_slug=self.publisher1.slug),
+        )
+        pay_method = (
+            "adserver.staff.views.PublisherFinishPayoutView.pay_via_stripe_connect"
+        )
+
+        # Without a transfer ID, the payout is not marked paid
+        data = {"stripe-payout-confirm": "on", "payout_id": payout.pk}
+        with patch(pay_method, return_value=Mock(id=None)):
+            with self.assertRaises(RuntimeError):
+                self.client.post(finish_url, data=data)
+        payout.refresh_from_db()
+        self.assertEqual(payout.status, "emailed")
+
+        # With a transfer ID, the payout is marked paid
+        with patch(pay_method, return_value=Mock(id="tr_12345")):
+            self.client.post(finish_url, data=data)
+        payout.refresh_from_db()
+        self.assertEqual(payout.status, "paid")
+        self.assertEqual(payout.note, "Stripe Transfer: tr_12345")
+
+    @patch("adserver.staff.views.Transfer.sync_from_stripe_data")
+    @patch("adserver.staff.views.stripe.Transfer.create")
+    def test_stripe_transfer_idempotency_key(self, transfer_create, sync):
+        payout = Mock(id=1234, amount=55)
+        PublisherFinishPayoutView().pay_via_stripe_connect(payout)
+        self.assertEqual(
+            transfer_create.call_args.kwargs["idempotency_key"],
+            "publisher-payout-1234",
+        )
 
     def test_percent_change_across_year_boundary(self):
         """Test that % change calculation works correctly when crossing year boundaries."""

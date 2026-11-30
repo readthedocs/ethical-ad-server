@@ -282,14 +282,12 @@
                 </a>
               </li>
 
-              {% if adserver_etl %}
-                <li class="nav-item">
-                  <a class="nav-link" href="{% url 'etl-staff-audience-estimator' %}">
-                    <span class="fa fa-bullhorn fa-fw mr-2 text-muted" aria-hidden="true"></span>
-                    <span>{% trans 'Audience Estimator' %}</span>
-                  </a>
-                </li>
-              {% endif %}
+              <li class="nav-item">
+                <a class="nav-link" href="{% url 'etl-staff-audience-estimator' %}">
+                  <span class="fa fa-bullhorn fa-fw mr-2 text-muted" aria-hidden="true"></span>
+                  <span>{% trans 'Audience Estimator' %}</span>
+                </a>
+              </li>
 
             </ul>
           {% endif %}
@@ -314,6 +312,16 @@
         {% if request.user.is_authenticated %}
           <li class="list-inline-item small">
             <a href="{% url 'support' %}" target="_blank">{% trans 'Support' %}</a>
+          </li>
+        {% endif %}
+        {% if adserver_api_documentation_url %}
+          <li class="list-inline-item small">
+            <a href="{{ adserver_api_documentation_url }}" target="_blank">{% trans 'API' %}</a>
+          </li>
+        {% endif %}
+        {% if adserver_website_url %}
+          <li class="list-inline-item small">
+            <a href="{{ adserver_website_url }}" target="_blank">{% trans 'Website' %}</a>
           </li>
         {% endif %}
         {% if adserver_privacy_policy %}

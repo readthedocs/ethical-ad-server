@@ -61,6 +61,7 @@ from .constants import PUBLISHER_PAYOUT_METHODS
 from .constants import VIEWS
 from .utils import COUNTRY_DICT
 from .utils import anonymize_ip_address
+from .utils import cached_method
 from .utils import calculate_ctr
 from .utils import generate_absolute_url
 from .utils import get_ad_day
@@ -828,6 +829,15 @@ class Flight(TimeStampedModel, IndestructibleModel):
             "The flight will be stopped on the end date even if not completely fulfilled"
         ),
     )
+    # Takeover flights ignore impressions and clicks sold
+    # They are *always* prioritized if the targeting parameters match the request
+    takeover = models.BooleanField(
+        _("Takeover"),
+        default=False,
+        help_text=_(
+            "Whether this flight is a takeover flight that is always prioritized over other flights"
+        ),
+    )
     auto_renew = models.BooleanField(
         _("Automatically renew when complete"),
         default=False,
@@ -1292,9 +1302,10 @@ class Flight(TimeStampedModel, IndestructibleModel):
         if not self.niche_targeting:
             return True
 
-        if self.campaign.advertiser in weights:
+        if weights and self.campaign.advertiser in weights:
             goal_weight = self.niche_targeting
             return weights[self.campaign.advertiser] < goal_weight
+
         return False
 
     def sold_days(self):
@@ -1329,49 +1340,23 @@ class Flight(TimeStampedModel, IndestructibleModel):
         remaining_seconds = (end_datetime - timezone.now()).total_seconds()
         return max(0, int(remaining_seconds / self.pacing_interval))
 
-    def views_today(self, bypass_cache=False):
-        # Check for a cached value that would come from an annotated queryset
-        if hasattr(self, "flight_views_today"):
-            return self.flight_views_today or 0
-
-        # Fetch this value from the local cache if present
-        # Otherwise, populate the local cache
-        cache_key = f"flight_views_today_{self.pk}"
-        cached_value = caches[settings.CACHE_LOCAL_ALIAS].get(cache_key)
-        if cached_value is not None and not bypass_cache:
-            return cached_value
-
+    @cached_method("flight_views_today")
+    def views_today(self):
         aggregation = AdImpression.objects.filter(
             advertisement__in=self.advertisements.all(), date=timezone.now().date()
         ).aggregate(total_views=models.Sum("views"))["total_views"]
 
         # The aggregation can be `None` if there are no impressions
-        result = aggregation or 0
-        caches[settings.CACHE_LOCAL_ALIAS].set(cache_key, result, timeout=60 * 15)
+        return aggregation or 0
 
-        return result
-
-    def clicks_today(self, bypass_cache=False):
-        # Check for a cached value that would come from an annotated queryset
-        if hasattr(self, "flight_clicks_today"):
-            return self.flight_clicks_today or 0
-
-        # Fetch this value from the local cache if present
-        # Otherwise, populate the local cache
-        cache_key = f"flight_clicks_today_{self.pk}"
-        cached_value = caches[settings.CACHE_LOCAL_ALIAS].get(cache_key)
-        if cached_value is not None and not bypass_cache:
-            return cached_value
-
+    @cached_method("flight_clicks_today")
+    def clicks_today(self):
         aggregation = AdImpression.objects.filter(
             advertisement__in=self.advertisements.all(), date=timezone.now().date()
         ).aggregate(total_clicks=models.Sum("clicks"))["total_clicks"]
 
         # The aggregation can be `None` if there are no impressions
-        result = aggregation or 0
-        caches[settings.CACHE_LOCAL_ALIAS].set(cache_key, result, timeout=60 * 15)
-
-        return result
+        return aggregation or 0
 
     def spend_today(self):
         """Get the total spend for this flight today."""
@@ -2004,7 +1989,7 @@ class Advertisement(TimeStampedModel, IndestructibleModel):
             impression_types = impression_type
 
         for imp_type in impression_types:
-            assert imp_type in IMPRESSION_TYPES
+            assert imp_type in IMPRESSION_TYPES  # noqa: S101
 
             # NOTE: We no longer update the denormalized total_views/total_clicks fields
             # in real-time to avoid lock contention on the Flight table.
@@ -2272,9 +2257,13 @@ class Advertisement(TimeStampedModel, IndestructibleModel):
 
         if publisher.send_bid_rate:
             if self.flight.cpm:
-                response["cpm"] = self.flight.cpm
+                response["cpm"] = (
+                    float(self.flight.cpm) * publisher.revenue_share_percentage / 100.0
+                )
             if self.flight.cpc:
-                response["cpc"] = self.flight.cpc
+                response["cpc"] = (
+                    float(self.flight.cpc) * publisher.revenue_share_percentage / 100.0
+                )
 
         return response
 
@@ -2398,7 +2387,7 @@ class Advertisement(TimeStampedModel, IndestructibleModel):
         url = link or self.link
         if not self.text:
             template = get_template("adserver/advertisement-body.html")
-            return mark_safe(
+            return mark_safe(  # noqa: S308
                 template.render(
                     {
                         "url": url,
@@ -2414,7 +2403,7 @@ class Advertisement(TimeStampedModel, IndestructibleModel):
             '<a href="{}" rel="nofollow noopener sponsored" target="_blank">', url
         )
 
-        return mark_safe(ad_html.replace("<a>", a_tag))
+        return mark_safe(ad_html.replace("<a>", a_tag))  # noqa: S308
 
     def render_ad(
         self,

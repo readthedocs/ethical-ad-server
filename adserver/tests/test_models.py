@@ -2,6 +2,8 @@ import datetime
 import tempfile
 from unittest import mock
 
+from django.conf import settings
+from django.core.cache import caches
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import IntegrityError
 from django.test import override_settings
@@ -16,6 +18,7 @@ from ..constants import VIEWS
 from ..models import AdImpression
 from ..models import AdType
 from ..models import Advertisement
+from ..models import Advertiser
 from ..models import Campaign
 from ..models import Flight
 from ..models import Offer
@@ -530,6 +533,7 @@ class TestAdModels(BaseAdModelsTestCase):
         """Test that offer_ad includes bid rate if publisher enabled it."""
         publisher = self.publisher
         publisher.send_bid_rate = True
+        publisher.revenue_share_percentage = 70.0
         publisher.save()
 
         # Test CPM
@@ -545,7 +549,7 @@ class TestAdModels(BaseAdModelsTestCase):
             "div-id",
             [],
         )
-        self.assertEqual(decision["cpm"], 10.00)
+        self.assertEqual(decision["cpm"], 7.00)
         self.assertNotIn("cpc", decision)
 
         # Test CPC
@@ -560,8 +564,20 @@ class TestAdModels(BaseAdModelsTestCase):
             "div-id",
             [],
         )
-        self.assertEqual(decision["cpc"], 2.50)
+        self.assertEqual(decision["cpc"], 1.75)
         self.assertNotIn("cpm", decision)
+
+        # Test different revenue share percentage
+        publisher.revenue_share_percentage = 50.0
+        publisher.save()
+        decision = self.ad1.offer_ad(
+            self.factory.get("/"),
+            publisher,
+            "text",
+            "div-id",
+            [],
+        )
+        self.assertEqual(decision["cpc"], 1.25)
 
         # Test disabled
         publisher.send_bid_rate = False
@@ -826,6 +842,36 @@ class TestAdModels(BaseAdModelsTestCase):
         offer = Offer.objects.get(pk=output["nonce"])
         self.assertIsNotNone(offer.user_agent)
 
+    def test_niche_targeting(self):
+        # Default case (no niche targeting set): returns True
+        self.flight.targeting_parameters = {}
+        self.flight.save()
+        self.assertTrue(self.flight.show_to_niche_targeting({}))
+
+        # Niche targeting set
+        self.flight.targeting_parameters = {"niche_targeting": 0.5}
+        self.flight.save()
+
+        # weights is None: should return False (prevents crash)
+        self.assertFalse(self.flight.show_to_niche_targeting(None))
+
+        # weights is empty: should return False
+        self.assertFalse(self.flight.show_to_niche_targeting({}))
+
+        # weights has the advertiser, but weight >= goal: should return False
+        # advertiser matches self.advertiser
+        weights = {self.advertiser: 0.6}
+        self.assertFalse(self.flight.show_to_niche_targeting(weights))
+
+        # weights has the advertiser, and weight < goal: should return True
+        weights = {self.advertiser: 0.4}
+        self.assertTrue(self.flight.show_to_niche_targeting(weights))
+
+        # advertiser not in weights: should return False
+        other_advertiser = get(Advertiser)
+        weights = {other_advertiser: 0.1}
+        self.assertFalse(self.flight.show_to_niche_targeting(weights))
+
     def test_refund(self):
         request = self.factory.get("/")
 
@@ -929,3 +975,65 @@ class TestAdModels(BaseAdModelsTestCase):
         self.assertAlmostEqual(report.total["views"], 1)
         self.assertAlmostEqual(report.total["clicks"], 1)
         self.assertAlmostEqual(report.total["cost"], 2.0)
+
+
+class FlightCachedMethodTest(BaseAdModelsTestCase):
+    """Tests for Flight.views_today() and Flight.clicks_today() caching behavior."""
+
+    def setUp(self):
+        super().setUp()
+        # Clear the local cache before each test to start fresh
+        caches[settings.CACHE_LOCAL_ALIAS].clear()
+
+    def test_views_today_uses_cache_on_second_call(self):
+        """Repeated calls to views_today() should not hit the DB after the first call."""
+        # Prime the cache with a first call
+        self.flight.views_today()
+
+        # Second call should use the cache - zero DB queries
+        with self.assertNumQueries(0):
+            result = self.flight.views_today()
+
+        self.assertEqual(result, 0)
+
+    def test_clicks_today_uses_cache_on_second_call(self):
+        """Repeated calls to clicks_today() should not hit the DB after the first call."""
+        self.flight.clicks_today()
+
+        with self.assertNumQueries(0):
+            result = self.flight.clicks_today()
+
+        self.assertEqual(result, 0)
+
+    def test_views_today_bypass_cache_hits_db(self):
+        """bypass_cache=True should force a fresh DB query."""
+        self.flight.views_today()  # prime cache
+
+        # bypass_cache forces at least one DB query
+        with self.assertNumQueries(1):
+            self.flight.views_today(bypass_cache=True)
+
+    def test_clicks_today_bypass_cache_hits_db(self):
+        """bypass_cache=True should force a fresh DB query."""
+        self.flight.clicks_today()  # prime cache
+
+        with self.assertNumQueries(1):
+            self.flight.clicks_today(bypass_cache=True)
+
+    def test_views_today_annotated_attr_skips_db(self):
+        """An annotated flight_views_today attribute avoids DB and cache lookups."""
+        self.flight.flight_views_today = 55
+
+        with self.assertNumQueries(0):
+            result = self.flight.views_today()
+
+        self.assertEqual(result, 55)
+
+    def test_clicks_today_annotated_attr_skips_db(self):
+        """An annotated flight_clicks_today attribute avoids DB and cache lookups."""
+        self.flight.flight_clicks_today = 33
+
+        with self.assertNumQueries(0):
+            result = self.flight.clicks_today()
+
+        self.assertEqual(result, 33)

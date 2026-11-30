@@ -236,6 +236,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "adserver.tasks.notify_of_first_flight_launched",
         "schedule": crontab(hour="1", minute="30"),
     },
+    "every-day-notify-publisher-traffic-spikes": {
+        "task": "adserver.tasks.notify_of_daily_traffic_spikes",
+        "schedule": crontab(hour="3", minute="15"),
+    },
     "every-week-notify-publisher-changes": {
         "task": "adserver.tasks.notify_of_publisher_changes",
         # Runs on Wednesday
@@ -269,6 +273,17 @@ CELERY_BEAT_SCHEDULE = {
         "task": "adserver.tasks.run_publisher_importers",
         "schedule": crontab(hour="1", minute="0"),
     },
+    # Daily ETL pipeline - dumps offers to parquet
+    # and runs customer ETL jobs if ethicalads_ext.etl is installed
+    # Notably, this should finish before 'update_previous_day_reports' runs at 2:30am
+    "every-day-etl-pipeline": {
+        "task": "adserver.etl.tasks.daily_etl_pipeline",
+        "schedule": crontab(hour="2", minute="0"),
+    },
+    "every-month-offers-dump": {
+        "task": "adserver.etl.tasks.monthly_offers_dump",
+        "schedule": crontab(day_of_month=1, hour="5", minute="0"),
+    },
 }
 
 # Tasks which should only be run if the analyzer is installed
@@ -289,11 +304,6 @@ if "ethicalads_ext.embedding" in INSTALLED_APPS:
     CELERY_BEAT_SCHEDULE["every-day-analyze-advertiser-urls"] = {
         "task": "ethicalads_ext.embedding.tasks.daily_analyze_advertiser_urls",
         "schedule": crontab(hour="4", minute="30"),
-    }
-if "ethicalads_ext.etl" in INSTALLED_APPS:
-    CELERY_BEAT_SCHEDULE["every-day-etl-pipeline"] = {
-        "task": "ethicalads_ext.etl.tasks.daily_etl_pipeline",
-        "schedule": crontab(hour="2", minute="0"),
     }
 if "ethicalads_ext.monitoring" in INSTALLED_APPS:
     # Publish queue depth to CloudWatch for celery ASG autoscaling

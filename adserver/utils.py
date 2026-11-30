@@ -1,5 +1,6 @@
 """Ad server utilities."""
 
+import functools
 import hashlib
 import ipaddress
 import logging
@@ -17,6 +18,7 @@ from django.conf import settings
 from django.contrib.gis.geoip2 import GeoIP2
 from django.contrib.gis.geoip2 import GeoIP2Exception
 from django.contrib.sites.shortcuts import get_current_site
+from django.core.cache import caches
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.crypto import get_random_string
@@ -40,6 +42,41 @@ log = logging.getLogger(__name__)  # noqa
 COUNTRY_DICT = dict(countries)
 
 
+def cached_method(attr_name, cache_alias=None, timeout=60 * 15):
+    """
+    Decorator for caching model method results using Django's local cache.
+
+    First checks for an ``attr_name`` attribute on the instance (which may come
+    from an annotated queryset), then checks the local cache, and finally calls
+    the wrapped method and caches the result.
+
+    The wrapped method gains a ``bypass_cache`` keyword argument (default ``False``)
+    that, when ``True``, forces a fresh DB query and overwrites the cached value.
+    """
+
+    def decorator(func):
+        @functools.wraps(func)
+        def wrapper(self, bypass_cache=False):
+            # Check for a cached value that would come from an annotated queryset
+            if hasattr(self, attr_name):
+                value = getattr(self, attr_name)
+                return value if value is not None else 0
+
+            alias = cache_alias or settings.CACHE_LOCAL_ALIAS
+            cache_key = f"{self.__class__.__name__}_{attr_name}_{self.pk}"
+            cached_value = caches[alias].get(cache_key)
+            if cached_value is not None and not bypass_cache:
+                return cached_value
+
+            result = func(self)
+            caches[alias].set(cache_key, result, timeout=timeout)
+            return result
+
+        return wrapper
+
+    return decorator
+
+
 @dataclass
 class GeolocationData:
     """Dataclass for (temporarily) storing geolocation information for ad viewers."""
@@ -52,6 +89,15 @@ class GeolocationData:
     lat: float = None
     lng: float = None
     continent: str = None
+    asn: int = None
+
+
+def force_int(value) -> int | None:
+    """Force a value to an integer, returning None if it can't be converted."""
+    try:
+        return int(value)
+    except (ValueError, TypeError):
+        return None
 
 
 def get_ad_day():
@@ -72,7 +118,10 @@ def get_day(day=None):
     if day:
         if not isinstance(day, (datetime, date)):
             day = datetime.fromisoformat(day)
-        start_date = day.replace(hour=0, minute=0, second=0, microsecond=0)
+        if isinstance(day, datetime):
+            start_date = day.replace(hour=0, minute=0, second=0, microsecond=0)
+        elif isinstance(day, date):
+            start_date = datetime(day.year, day.month, day.day, tzinfo=dttimezone.utc)
         if is_naive(start_date):
             start_date = start_date.replace(tzinfo=dttimezone.utc)
     end_date = start_date + timedelta(days=1)
@@ -242,6 +291,37 @@ def is_click_ratelimited(request, ratelimits=None):
     return False
 
 
+def is_asn_ratelimited(request, ratelimits=None) -> bool:
+    """Returns ``True`` if this user is rate limited by ASN and ``False`` otherwise."""
+    if ratelimits is None:
+        # Explicitly set the rate limits ONLY if the parameter is `None`
+        # If it is an empty list, there's simply no rate limiting
+        ratelimits = settings.ADSERVER_ASN_RATELIMITS
+
+    geo = get_geolocation(request)
+    if not geo or not geo.asn:
+        return False
+
+    asn_int = force_int(geo.asn)
+    if asn_int is None:
+        return False
+
+    if asn_int not in settings.ADSERVER_ASNS_TO_RATELIMIT:
+        return False
+
+    for rate in ratelimits:
+        if is_ratelimited(
+            request,
+            group="ad.asn",
+            key=lambda _, req: str(req.geo.asn),
+            rate=rate,
+            increment=True,
+        ):
+            return True
+
+    return False
+
+
 def is_blocklisted_user_agent(user_agent, blocklist_regexes=None):
     """Returns ``True`` if the UA is blocklisted and ``False`` otherwise."""
     if blocklist_regexes is None:
@@ -306,7 +386,7 @@ def is_allowed_domain(url, allowed_domains):
     return False
 
 
-def get_geolocation(request, force=False):
+def get_geolocation(request, force=False) -> GeolocationData:
     """Gets the geolocation for this IP address."""
     if force:
         return get_geoipdb_geolocation(request)
@@ -320,7 +400,7 @@ def get_geolocation(request, force=False):
     return GeolocationData()
 
 
-def get_geoipdb_geolocation(request):
+def get_geoipdb_geolocation(request) -> GeolocationData:
     """Get geolocation using a GeoIP database (such as MaxMind)."""
     geolocation = GeolocationData()
     ip_address = get_client_ip(request)
@@ -528,17 +608,6 @@ def generate_publisher_payout_data(
         settings_url=settings_url,
         publisher=publisher,
     )
-
-
-def offers_dump_exists(day):
-    if settings.ADSERVER_EXT and "ethicalads_ext.etl" in settings.INSTALLED_APPS:
-        from ethicalads_ext.etl.utils import offers_dump_exists
-
-        return offers_dump_exists(day)
-    else:
-        # This is a placeholder function to avoid breaking the code
-        # when the ethicalads_ext.etl module is not available.
-        return False
 
 
 # Compile these regular expressions at startup time for performance purposes

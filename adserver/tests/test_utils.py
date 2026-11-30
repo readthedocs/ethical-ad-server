@@ -4,14 +4,18 @@ from unittest import mock
 
 import pytz
 from django.contrib.gis.geoip2 import GeoIP2Exception
+from django.core.cache import cache
 from django.test import TestCase
+from django.test import override_settings
 from django.test.client import RequestFactory
 from django.utils import timezone
 from geoip2.errors import AddressNotFoundError
 
+from ..utils import GeolocationData
 from ..utils import anonymize_ip_address
 from ..utils import anonymize_user_agent
 from ..utils import build_blocked_ip_set
+from ..utils import cached_method
 from ..utils import calculate_ctr
 from ..utils import calculate_ecpm
 from ..utils import calculate_percent_diff
@@ -26,18 +30,19 @@ from ..utils import get_geoipdb_geolocation
 from ..utils import get_geolocation
 from ..utils import get_ipproxy_db
 from ..utils import is_allowed_domain
+from ..utils import is_asn_ratelimited
 from ..utils import is_blocklisted_ip
 from ..utils import is_blocklisted_referrer
 from ..utils import is_blocklisted_user_agent
 from ..utils import is_click_ratelimited
 from ..utils import is_proxy_ip
 from ..utils import is_view_ratelimited
-from ..utils import offers_dump_exists
 from ..utils import parse_date_string
 
 
 class UtilsTest(TestCase):
     def setUp(self):
+        cache.clear()
         self.factory = RequestFactory()
         self.request = self.factory.get("/")
 
@@ -140,6 +145,39 @@ class UtilsTest(TestCase):
         self.assertFalse(is_view_ratelimited(request, ratelimits))
         self.assertFalse(is_view_ratelimited(request, ratelimits))
         self.assertTrue(is_view_ratelimited(request, ratelimits))
+
+    @override_settings(ADSERVER_ASNS_TO_RATELIMIT=[13335])
+    def test_asn_ratelimited(self):
+        factory = RequestFactory()
+        request = factory.get("/")
+
+        # No request.geo set
+        self.assertFalse(is_asn_ratelimited(request))
+
+        # request.geo set but no asn
+        request.geo = GeolocationData()
+        self.assertFalse(is_asn_ratelimited(request))
+
+        # ASN not in ADSERVER_ASNS_TO_RATELIMIT
+        request.geo.asn = 20473
+        self.assertFalse(is_asn_ratelimited(request))
+
+        # ASN in ADSERVER_ASNS_TO_RATELIMIT (string)
+        request.geo.asn = 13335
+        ratelimits = ["1/m"]
+        self.assertFalse(is_asn_ratelimited(request, ratelimits))
+        self.assertTrue(is_asn_ratelimited(request, ratelimits))
+
+    @override_settings(ADSERVER_ASNS_TO_RATELIMIT=[13335])
+    def test_asn_ratelimited_int_asn(self):
+        factory = RequestFactory()
+        request = factory.get("/")
+
+        # ASN as integer in geo and settings
+        request.geo = GeolocationData(asn=13335)
+        ratelimits = ["1/m"]
+        self.assertFalse(is_asn_ratelimited(request, ratelimits))
+        self.assertTrue(is_asn_ratelimited(request, ratelimits))
 
     def test_generate_client_id(self):
         hexdigest1 = generate_client_id("8.8.8.8", "Mac OS, Safari, 10.x.x")
@@ -316,5 +354,63 @@ class UtilsTest(TestCase):
             mock_db.is_proxy.return_value = 1
             self.assertTrue(is_proxy_ip("1.2.3.4"))
 
-    def test_offers_dump_exists_placeholder(self):
-        self.assertFalse(offers_dump_exists(datetime.date.today()))
+
+class CachedMethodTest(TestCase):
+    """Tests for the cached_method decorator."""
+
+    _next_pk = 1000
+
+    def _make_obj(self, **attrs):
+        """Return a (fake_model_instance, call_count_list) pair for testing."""
+        CachedMethodTest._next_pk += 1
+        call_count_ref = [0]
+
+        class FakeModel:
+            @cached_method("my_attr")
+            def my_method(self):
+                call_count_ref[0] += 1
+                return 42
+
+        obj = FakeModel()
+        obj.pk = CachedMethodTest._next_pk
+        for key, value in attrs.items():
+            setattr(obj, key, value)
+        return obj, call_count_ref
+
+    def test_cached_method_caches_result(self):
+        """Second call should return cached value without calling the function."""
+        obj, call_count_ref = self._make_obj()
+
+        result1 = obj.my_method()
+        result2 = obj.my_method()
+
+        self.assertEqual(result1, 42)
+        self.assertEqual(result2, 42)
+        self.assertEqual(call_count_ref[0], 1)
+
+    def test_cached_method_bypass_cache(self):
+        """bypass_cache=True should force re-evaluation."""
+        obj, call_count_ref = self._make_obj()
+
+        obj.my_method()
+        obj.my_method(bypass_cache=True)
+
+        self.assertEqual(call_count_ref[0], 2)
+
+    def test_cached_method_uses_annotated_attr(self):
+        """An annotated queryset attribute is returned without calling the function."""
+        obj, call_count_ref = self._make_obj(my_attr=99)
+
+        result = obj.my_method()
+
+        self.assertEqual(result, 99)
+        self.assertEqual(call_count_ref[0], 0)
+
+    def test_cached_method_annotated_attr_none_returns_zero(self):
+        """An annotated None value (e.g. no DB rows) is treated as 0."""
+        obj, call_count_ref = self._make_obj(my_attr=None)
+
+        result = obj.my_method()
+
+        self.assertEqual(result, 0)
+        self.assertEqual(call_count_ref[0], 0)

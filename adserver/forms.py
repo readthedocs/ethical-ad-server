@@ -98,6 +98,7 @@ class FlightAdminForm(FlightMixin, forms.ModelForm):
             "start_date",
             "end_date",
             "hard_stop",
+            "takeover",
             "live",
             "priority_multiplier",
             "pacing_interval",
@@ -651,7 +652,7 @@ class FlightRenewForm(FlightMixin, FlightCreateForm):
         return helper
 
     def save(self, commit=True):
-        assert commit, "Delayed saving is not supported on this form"
+        assert commit, "Delayed saving is not supported on this form"  # noqa: S101
 
         instance = super().save(commit)
 
@@ -883,7 +884,7 @@ class FlightRequestForm(FlightCreateForm):
         return helper
 
     def save(self, commit=True):
-        assert commit, "Delayed saving is not supported on this form"
+        assert commit, "Delayed saving is not supported on this form"  # noqa: S101
 
         if not self.instance.targeting_parameters:
             # This can happen if the flight was setup with no targeting at all
@@ -908,7 +909,7 @@ class FlightRequestForm(FlightCreateForm):
 
             # Set sold impressions/clicks appropriately based on supplied budget
             if self.cleaned_data["budget"] > 0 and self.instance.cpm > 0:
-                self.instance.sold_impressions = int(
+                self.instance.sold_impressions = round(
                     self.cleaned_data["budget"] * 1000 / float(self.instance.cpm)
                 )
             elif self.cleaned_data["budget"] > 0 and self.instance.cpc > 0:
@@ -1301,9 +1302,9 @@ class BulkAdvertisementUploadCSVForm(forms.Form):
 
             image_resp = None
             try:
-                image_resp = requests.get(image_url, timeout=3, stream=True)
+                image_resp = requests.get(image_url, timeout=5, stream=True)
             except Exception:
-                pass
+                log.warning("Could not retrieve image %s", image_url)
 
             if not image_resp or not image_resp.ok:
                 raise forms.ValidationError(
@@ -1464,18 +1465,23 @@ class PublisherSettingsForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
 
         if self.instance.stripe_connected_account_id:
-            link_obj = stripe.Account.create_login_link(
-                self.instance.stripe_connected_account_id
-            )
-            stripe_block = HTML(
-                format_html(
-                    "<a href='{}' target='_blank' class='btn btn-sm btn-outline-info mb-4'>"
-                    "<span class='fa fa-cc-stripe fa-fw mr-2' aria-hidden='true'></span> {}"
-                    "</a>",
-                    link_obj.url,
-                    gettext("Manage Stripe account"),
+            try:
+                link_obj = stripe.Account.create_login_link(
+                    self.instance.stripe_connected_account_id
                 )
-            )
+                stripe_block = HTML(
+                    format_html(
+                        "<a href='{}' target='_blank' class='btn btn-sm btn-outline-info mb-4'>"
+                        "<span class='fa fa-cc-stripe fa-fw mr-2' aria-hidden='true'></span> {}"
+                        "</a>",
+                        link_obj.url,
+                        gettext("Manage Stripe account"),
+                    )
+                )
+            except stripe.error.PermissionError:
+                log.info(
+                    "User has revoked access or closed their Stripe connect account "
+                )
         elif settings.STRIPE_CONNECT_CLIENT_ID:
             connect_url = reverse("publisher_stripe_connect", args=[self.instance.slug])
             stripe_block = HTML(
