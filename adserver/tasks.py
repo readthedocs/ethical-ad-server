@@ -1342,7 +1342,7 @@ def check_publisher_metrics_change(
 
 @app.task()
 def notify_of_publisher_changes(
-    difference_threshold=0.33, min_views=10_000, min_revenue_diff=10
+    difference_threshold=0.33, min_views=10_000, min_revenue_diff=50
 ):
     """
     Send a notification when a publisher's main metrics change week to week.
