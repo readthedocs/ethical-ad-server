@@ -475,7 +475,11 @@ class AdvertisementsInline(AdvertisementMixin, admin.TabularInline):
         clicks = self.num_clicks(obj)
         views = self.num_views(obj)
 
-        cost = (clicks * obj.flight.cpc) + (views * obj.flight.cpm / 1000)
+        cost = (
+            (clicks * float(obj.flight.cpc))
+            + (views * float(obj.flight.cpm) / 1000.0)
+            + float(obj.num_fixed_revenue or 0)
+        )
         return "${:.2f}".format(calculate_ecpm(cost, views))
 
     def get_queryset(self, request):
@@ -483,6 +487,7 @@ class AdvertisementsInline(AdvertisementMixin, admin.TabularInline):
         queryset = queryset.annotate(
             num_clicks=models.Sum("impressions__clicks"),
             num_views=models.Sum("impressions__views"),
+            num_fixed_revenue=models.Sum("impressions__fixed_revenue"),
         )
         return queryset.prefetch_related("ad_types")
 
@@ -536,9 +541,8 @@ class FlightMixin:
         return "{:.3f}%".format(obj.ctr())
 
     def ecpm(self, obj):
-        clicks = obj.total_clicks
         views = obj.total_views
-        cost = (clicks * float(obj.cpc)) + (views * float(obj.cpm) / 1000.0)
+        cost = obj.total_value()
         return "${:.2f}".format(calculate_ecpm(cost, views))
 
 
@@ -752,7 +756,7 @@ class ImpressionsAdmin(RemoveDeleteMixin, admin.ModelAdmin):
 
 
 class AdImpressionAdmin(ImpressionsAdmin):
-    readonly_fields = ("view_time",) + ImpressionsAdmin.readonly_fields
+    readonly_fields = ("view_time", "fixed_revenue") + ImpressionsAdmin.readonly_fields
 
 
 @admin.register(AdvertiserImpression)

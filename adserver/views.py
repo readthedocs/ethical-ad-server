@@ -1680,7 +1680,7 @@ class AdvertiserFlightReportView(AdvertiserAccessMixin, BaseReportView):
             ad_report = AdvertiserReport(ad_queryset)
             ad_report.generate()
             ad.report = ad_report
-            if ad_report.total["views"]:
+            if ad_report.total["views"] or ad_report.total["cost"]:
                 advertisements.append(ad)
 
         context.update(
@@ -2766,7 +2766,7 @@ class StaffPublisherReportView(BaseReportView):
             report_class = self.get_report_class()
             report = report_class(queryset, force_revshare=force_revshare)
             report.generate()
-            if report.total["views"] > 0:
+            if report.total["views"] > 0 or report.total["revenue"] > 0:
                 publishers_and_reports.append((publisher, report))
 
         # Sort reports by revenue

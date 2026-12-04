@@ -103,6 +103,20 @@ class FormTests(TestCase):
         form = FlightAdminForm(data=data)
         self.assertTrue(form.is_valid())
 
+        # A flight can't combine fixed_price with CPM or CPC
+        data["fixed_price"] = 1000.0
+        form = FlightAdminForm(data=data)
+        self.assertFalse(form.is_valid())
+        self.assertEqual(
+            form.errors["__all__"],
+            ["A flight cannot combine a fixed price with CPC or CPM"],
+        )
+
+        # Valid fixed_price flight with cpc=0 and cpm=0
+        data["cpm"] = 0.0
+        form = FlightAdminForm(data=data)
+        self.assertTrue(form.is_valid(), form.errors)
+
     def test_flight_form(self):
         new_name = "New Name"
         data = {
@@ -149,6 +163,20 @@ class FormTests(TestCase):
         self.assertEqual(
             form.errors["__all__"], ["The end date must come after the start date"]
         )
+
+        # A flight can't combine fixed_price with CPM or CPC
+        data["end_date"] = data["start_date"] + datetime.timedelta(days=6)
+        data["fixed_price"] = 700.0
+        form = FlightForm(data=data)
+        self.assertFalse(form.is_valid())
+        self.assertEqual(
+            form.errors["__all__"],
+            ["A flight cannot combine a fixed price with CPC or CPM"],
+        )
+
+        data["cpm"] = 0.0
+        form = FlightForm(data=data)
+        self.assertTrue(form.is_valid(), form.errors)
 
     def test_ad_type_required(self):
         self.ad_data["ad_types"] = []
