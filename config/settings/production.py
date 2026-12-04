@@ -258,6 +258,10 @@ CELERY_BEAT_SCHEDULE = {
         "schedule": crontab(day_of_week=3, hour="5", minute="10"),
     },
     # Very fast indexes that can be run more frequently
+    "frequent-fixed-revenue-index": {
+        "task": "adserver.tasks.daily_update_fixed_revenue",
+        "schedule": crontab(minute="*/5"),
+    },
     "halfhourly-advertiser-index": {
         "task": "adserver.tasks.daily_update_advertisers",
         "schedule": crontab(minute="*/5"),

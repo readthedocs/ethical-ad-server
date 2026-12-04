@@ -25,7 +25,7 @@
   </thead>
   <tbody>
     {% for result in report.results %}
-      {% if result.views > 0 or result.clicks > 0 %}
+      {% if result.views > 0 or result.clicks > 0 or result.revenue > 0 %}
       <tr>
         <td>{{ result.index }}</td>
         <td class="text-right">{{ result.views|intcomma }}</td>

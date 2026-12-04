@@ -6,6 +6,8 @@ import logging
 import math
 import re
 from collections import Counter
+from decimal import ROUND_HALF_UP
+from decimal import Decimal
 
 import bleach
 import djstripe.models as djstripe_models
@@ -880,6 +882,21 @@ class Flight(TimeStampedModel, IndestructibleModel):
     )
     sold_impressions = models.PositiveIntegerField(_("Sold Impressions"), default=0)
 
+    # Fixed price (e.g. takeover flights)
+    fixed_price = models.DecimalField(
+        _("Fixed Price"),
+        max_digits=8,
+        decimal_places=2,
+        default=None,
+        blank=True,
+        null=True,
+        validators=[MinValueValidator(Decimal("0.00"))],
+        help_text=_(
+            "Total fixed price for the flight duration (e.g. for takeover flights). "
+            "Revenue accrues daily over the flight's start and end dates."
+        ),
+    )
+
     campaign = models.ForeignKey(
         Campaign, related_name="flights", on_delete=models.PROTECT
     )
@@ -1358,6 +1375,40 @@ class Flight(TimeStampedModel, IndestructibleModel):
         # The aggregation can be `None` if there are no impressions
         return aggregation or 0
 
+    def duration_days(self):
+        """Number of inclusive calendar days this flight spans."""
+        if not self.start_date or not self.end_date or self.end_date < self.start_date:
+            return 0
+        return (self.end_date - self.start_date).days + 1
+
+    def daily_fixed_price(self, day=None):
+        """
+        Daily gross revenue for a fixed-price flight.
+
+        Quantized to 4 decimal places. If ``day`` is the flight's ``end_date``,
+        includes any sub-cent rounding remainder so the sum across all days
+        equals ``fixed_price`` exactly.
+        """
+        if not self.fixed_price or self.fixed_price <= 0:
+            return Decimal("0.0000")
+
+        days = self.duration_days()
+        if days <= 0:
+            return Decimal("0.0000")
+
+        if isinstance(day, datetime.datetime):
+            day = day.date()
+
+        if day is not None and (day < self.start_date or day > self.end_date):
+            return Decimal("0.0000")
+
+        base_daily = (self.fixed_price / Decimal(days)).quantize(
+            Decimal("0.0001"), rounding=ROUND_HALF_UP
+        )
+        if day == self.end_date:
+            return self.fixed_price - (base_daily * (days - 1))
+        return base_daily
+
     def spend_today(self):
         """Get the total spend for this flight today."""
         total = 0.0
@@ -1366,6 +1417,8 @@ class Flight(TimeStampedModel, IndestructibleModel):
             total += self.views_today() * float(self.cpm) / 1000.0
         if self.cpc > 0:
             total += self.clicks_today() * float(self.cpc)
+        if self.fixed_price and self.fixed_price > 0 and self.live:
+            total += float(self.daily_fixed_price(timezone.now().date()))
 
         return total
 
@@ -1479,18 +1532,26 @@ class Flight(TimeStampedModel, IndestructibleModel):
 
     def value_remaining(self):
         """Value ($) remaining on this ad flight."""
+        if self.fixed_price and self.fixed_price > 0:
+            return max(0.0, self.projected_total_value() - self.total_value())
         value_clicks_remaining = float(self.clicks_remaining() * self.cpc)
         value_views_remaining = float(self.views_remaining() * self.cpm) / 1000.0
         return value_clicks_remaining + value_views_remaining
 
     def projected_total_value(self):
         """Total value ($) assuming all sold impressions and clicks are delivered."""
+        if self.fixed_price and self.fixed_price > 0:
+            return float(self.fixed_price)
         projected_value_clicks = float(self.sold_clicks * self.cpc)
         projected_value_views = float(self.sold_impressions * self.cpm) / 1000.0
         return projected_value_clicks + projected_value_views
 
     def total_value(self):
         """Total value ($) so far based on what's been delivered."""
+        if self.fixed_price and self.fixed_price > 0:
+            if self.duration_days() <= 0:
+                return 0.0
+            return float(self.fixed_price) * (self.duration_percent_complete() / 100.0)
         value_clicks = float(self.total_clicks * self.cpc)
         value_views = float(self.total_views * self.cpm) / 1000.0
         return value_clicks + value_views
@@ -1626,6 +1687,10 @@ class Flight(TimeStampedModel, IndestructibleModel):
                 unit_amount = flight.cpm / 10
                 message_components.append("${:.2f} CPM".format(flight.cpm))
                 quantity = flight.sold_impressions
+            elif flight.fixed_price:
+                message_components.append("fixed price")
+                unit_amount = flight.fixed_price * 100  # Convert to US cents
+                quantity = 1
 
             if flight.discount:
                 invoice_discount = flight.discount
@@ -2536,6 +2601,18 @@ class AdImpression(BaseImpression):
     view_time = models.PositiveIntegerField(
         _("Seconds that the ad was in view"),
         null=True,
+    )
+    fixed_revenue = models.DecimalField(
+        _("Fixed revenue"),
+        max_digits=10,
+        decimal_places=4,
+        default=None,
+        blank=True,
+        null=True,
+        help_text=_(
+            "Gross daily fixed-price revenue attributed to this ad impression "
+            "(has not been multiplied by the revenue share percentage)."
+        ),
     )
 
     class Meta:

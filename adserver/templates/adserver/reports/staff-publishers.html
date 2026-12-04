@@ -85,7 +85,7 @@
         </thead>
         <tbody>
           {% for result in days %}
-            {% if result.views > 0 or result.clicks > 0 %}
+            {% if result.views > 0 or result.clicks > 0 or result.revenue > 0 %}
             <tr>
               <td>{{ result.date }}</td>
               <td class="text-right">{{ result.views|intcomma }}</td>
