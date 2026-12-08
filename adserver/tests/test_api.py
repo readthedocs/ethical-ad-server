@@ -1474,7 +1474,7 @@ class AdvertisingIntegrationTests(BaseApiTest):
             "user_ua": self.user_agent,
         }
         with mock.patch("adserver.utils.get_geoipdb_geolocation") as get_geo:
-            get_geo.return_value = GeolocationData("US", "NY")
+            get_geo.return_value = GeolocationData("US", "NY", asn=13335)
 
             resp = self.client.post(
                 self.url, json.dumps(data), content_type="application/json"
@@ -1485,6 +1485,7 @@ class AdvertisingIntegrationTests(BaseApiTest):
         self.assertEqual(resp["X-Adserver-RealIP"], new_ip)
         self.assertEqual(resp["X-Adserver-Country"], "US")
         self.assertEqual(resp["X-Adserver-Region"], "NY")
+        self.assertEqual(resp["X-Adserver-Asn"], "13335")
 
     def test_multiple_passed_ip(self):
         first_ip = "255.255.255.255"
@@ -2169,6 +2170,11 @@ class TestProxyViews(BaseApiTest):
             resp = self.client.get(self.url, headers=headers)
             self.assertEqual(resp.status_code, 200)
             self.assertEqual(resp["X-Adserver-Reason"], "Billed view")
+
+            # Clicks should not be ASN ratelimited even after the view hits the limit
+            resp = self.client.get(self.click_url, headers=headers)
+            self.assertEqual(resp.status_code, 302)
+            self.assertEqual(resp["X-Adserver-Reason"], "Billed click")
 
             # View the ad again with a new nonce from the same ASN
             offer = self.ad.offer_ad(
