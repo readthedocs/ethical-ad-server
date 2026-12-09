@@ -1277,14 +1277,6 @@ class BaseProxyView(View):
                 geo_data.metro,
             )
             reason = "Invalid targeting impression"
-        elif is_asn_ratelimited(request):
-            log.log(
-                self.log_security_level,
-                "Too many requests from this ASN, Publisher: [%s], ASN: [%s]",
-                offer.publisher,
-                request.geo.asn,
-            )
-            reason = "ASN Ratelimited impression"
         elif self.impression_type == CLICKS and is_click_ratelimited(request):
             log.log(
                 self.log_level,
@@ -1301,6 +1293,16 @@ class BaseProxyView(View):
                 user_agent,
             )
             reason = "Ratelimited view impression"
+        elif self.impression_type == VIEWS and is_asn_ratelimited(request):
+            # Lower to `self.log_level` once we have a better idea
+            # how many events this triggers
+            log.log(
+                self.log_security_level,
+                "Too many requests from this ASN, Publisher: [%s], ASN: [%s]",
+                offer.publisher,
+                request.geo.asn,
+            )
+            reason = "ASN Ratelimited impression"
         elif offer and offer.os_family != parsed_ua.os.family:
             log.log(
                 self.log_level,
