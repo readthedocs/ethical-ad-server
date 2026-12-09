@@ -65,18 +65,28 @@ class AdvertisementMultipleChoiceField(forms.ModelMultipleChoiceField):
 
 
 class FlightMixin:
-    """Ensure the flight can't have both CPC and CPM."""
+    """Validate flight pricing and date constraints."""
 
     def clean(self):
         cleaned_data = super().clean()
         cpc = cleaned_data.get("cpc") or 0
         cpm = cleaned_data.get("cpm") or 0
-        fixed_price = cleaned_data.get("fixed_price") or 0
+        fixed_price = cleaned_data.get("fixed_price", self.instance.fixed_price) or 0
+        takeover = cleaned_data.get("takeover", self.instance.takeover)
+        hard_stop = cleaned_data.get("hard_stop", self.instance.hard_stop)
         if cpc > 0 and cpm > 0:
             raise forms.ValidationError(_("A flight cannot have both CPC & CPM"))
         if fixed_price > 0 and (cpc > 0 or cpm > 0):
             raise forms.ValidationError(
                 _("A flight cannot combine a fixed price with CPC or CPM")
+            )
+        if fixed_price > 0 and not takeover:
+            raise forms.ValidationError(
+                _("A fixed price is only valid for takeover flights")
+            )
+        if takeover and not hard_stop:
+            raise forms.ValidationError(
+                _("A takeover flight must have hard stop enabled")
             )
 
         start_date = cleaned_data.get("start_date")
@@ -291,17 +301,6 @@ class FlightForm(FlightMixin, forms.ModelForm):
                 ),
                 css_class="my-3",
             ),
-            Fieldset(
-                _("Fixed price flights"),
-                Div(
-                    Div(
-                        PrependedText("fixed_price", "$", min=0, step="0.01"),
-                        css_class="form-group col-lg-6",
-                    ),
-                    css_class="form-row",
-                ),
-                css_class="my-3",
-            ),
             # NOTE: remove these when this form is made for non-staff users
             Field("flight_logo"),
             Field("discount"),
@@ -444,7 +443,6 @@ class FlightForm(FlightMixin, forms.ModelForm):
             "sold_clicks",
             "cpm",
             "sold_impressions",
-            "fixed_price",
             "flight_logo",
             "discount",
             "priority_multiplier",
@@ -581,7 +579,6 @@ class FlightRenewForm(FlightMixin, FlightCreateForm):
                 "name": self.old_flight.name,
                 "cpm": self.old_flight.cpm,
                 "cpc": self.old_flight.cpc,
-                "fixed_price": self.old_flight.fixed_price,
                 "sold_clicks": self.old_flight.sold_clicks,
                 "sold_impressions": self.old_flight.sold_impressions,
                 "campaign": self.old_flight.campaign,
@@ -595,6 +592,10 @@ class FlightRenewForm(FlightMixin, FlightCreateForm):
         # Sets self.advertiser
         super().__init__(*args, **kwargs)
 
+        # Preserve admin-only fields before validation since they aren't form fields
+        self.instance.takeover = self.old_flight.takeover
+        self.instance.hard_stop = self.old_flight.hard_stop
+        self.instance.fixed_price = self.old_flight.fixed_price
         self.fields["advertisements"].queryset = self.old_flight.advertisements.all()
 
     def create_form_helper(self):
@@ -659,17 +660,6 @@ class FlightRenewForm(FlightMixin, FlightCreateForm):
                 css_class="my-3",
             ),
             Fieldset(
-                _("Fixed price flights"),
-                Div(
-                    Div(
-                        PrependedText("fixed_price", "$", min=0, step="0.01"),
-                        css_class="form-group col-lg-6",
-                    ),
-                    css_class="form-row",
-                ),
-                css_class="my-3",
-            ),
-            Fieldset(
                 _("Advertisements"),
                 Field(
                     "advertisements",
@@ -692,6 +682,7 @@ class FlightRenewForm(FlightMixin, FlightCreateForm):
             "priority_multiplier",
             "traffic_cap",
             "discount",
+            "fixed_price",
             "takeover",
             "hard_stop",
         ):
@@ -724,7 +715,6 @@ class FlightRenewForm(FlightMixin, FlightCreateForm):
             "sold_clicks",
             "cpm",
             "sold_impressions",
-            "fixed_price",
         )
         widgets = {
             "start_date": forms.DateInput(

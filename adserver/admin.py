@@ -590,6 +590,7 @@ class FlightAdmin(RemoveDeleteMixin, FlightMixin, SimpleHistoryAdmin):
         "live",
         "campaign__campaign_type",
         CPCCPMFilter,
+        "takeover",
         "campaign__advertiser",
     )
     list_select_related = ("campaign", "campaign__advertiser")
