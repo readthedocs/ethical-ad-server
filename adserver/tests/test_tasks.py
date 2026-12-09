@@ -525,7 +525,7 @@ class TasksTest(BaseAdModelsTestCase):
                 date=eight_days_ago,
                 viewed=True,
             )
-        for _ in range(11):
+        for _ in range(35):
             get(
                 Offer,
                 advertisement=self.ad1,
@@ -544,12 +544,12 @@ class TasksTest(BaseAdModelsTestCase):
         backend.reset_messages()
         notify_of_publisher_changes(min_views=100)
 
-        # Should be 1 message: one for revenue with CTR being within the threshold
-        # Ads are $2 CPC
+        # Should be 1 message: one for revenue
+        # Ads are $2 CPC ($10 last week vs $70 the previous week = $60 revenue diff)
         messages = backend.retrieve_messages()
         self.assertEqual(len(messages), 1, messages)
         self.assertTrue(
-            '"revenue" was 10 last week and 22 the previous week (-54.55%)'
+            '"revenue" was 10 last week and 70 the previous week (-85.71%)'
             in messages[0]["text"],
             messages[0]["text"],
         )
@@ -561,8 +561,8 @@ class TasksTest(BaseAdModelsTestCase):
         messages = backend.retrieve_messages()
         self.assertEqual(len(messages), 0)
 
-        # No messages because the revenue change ($12) is below the dollar threshold
-        notify_of_publisher_changes(min_views=100, min_revenue_diff=20)
+        # No messages because the revenue change ($60) is below the dollar threshold
+        notify_of_publisher_changes(min_views=100, min_revenue_diff=100)
         messages = backend.retrieve_messages()
         self.assertEqual(len(messages), 0)
 

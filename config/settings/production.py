@@ -311,6 +311,12 @@ if "ethicalads_ext.embedding" in INSTALLED_APPS:
         "task": "ethicalads_ext.embedding.tasks.daily_analyze_advertiser_urls",
         "schedule": crontab(hour="4", minute="30"),
     }
+if "ethicalads_ext.monitoring" in INSTALLED_APPS:
+    # Publish queue depth to CloudWatch for celery ASG autoscaling
+    CELERY_BEAT_SCHEDULE["every-minute-publish-queue-depth"] = {
+        "task": "ethicalads_ext.monitoring.tasks.publish_celery_queue_depth",
+        "schedule": crontab(),  # Every minute
+    }
 
 
 # Sentry settings for error monitoring
