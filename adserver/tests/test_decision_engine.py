@@ -1369,3 +1369,29 @@ class DecisionEngineTests(TestCase):
             self.assertEqual(
                 self.probabilistic_backend.select_flight(), community_takeover_flight
             )
+
+    def test_takeover_flight_hard_stop(self):
+        """Test that takeover flights with hard_stop stop serving after end_date."""
+        today = get_ad_day().date()
+        self.include_flight.takeover = True
+        self.include_flight.hard_stop = True
+        self.include_flight.sold_clicks = 0
+        self.include_flight.sold_impressions = 0
+        self.include_flight.start_date = today - datetime.timedelta(days=5)
+        self.include_flight.end_date = today
+        self.include_flight.save()
+
+        # Still eligible on end_date (inclusive)
+        self.assertTrue(self.backend.filter_flight(self.include_flight))
+        self.assertEqual(
+            self.probabilistic_backend.select_flight(), self.include_flight
+        )
+
+        # Filtered out once end_date is in the past
+        self.include_flight.end_date = today - datetime.timedelta(days=1)
+        self.include_flight.save()
+
+        self.assertFalse(self.backend.filter_flight(self.include_flight))
+        self.assertNotEqual(
+            self.probabilistic_backend.select_flight(), self.include_flight
+        )
