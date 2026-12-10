@@ -5,6 +5,29 @@ CHANGELOG
 .. Then it is formatted and copied into this file.
 .. This is included by docs/developer/changelog.rst
 
+Version v6.3.0
+--------------
+
+This release contained many minor changes. There was a change on alerting,
+a small fix for rounding, removing SendGrid as a strict requirement,
+improvements to payouts, updated monitoring, and improvements to rate limiting.
+
+:Date: December 10, 2026
+
+ * @davidfischer: Minor changes to ASN ratelimiting (#1323)
+ * @davidfischer: Fix test on minimum alert level (#1319)
+ * @github-actions[bot]: Dependencies: all packages updated via uv lock (#1318)
+ * @davidfischer: Don't email unknown users doing PW reset (#1317)
+ * @ericholscher: Only alert on publisher metric changes worth at least $10 (#1316)
+ * @davidfischer: Fix a rounding/aggregation bug in flight display totals (#1315)
+ * @ericholscher: Make staff payouts safe against double submits (#1314)
+ * @alexandre-petitjean: Allow production to use an email backend other than SendGrid (#1313)
+ * @alexandre-petitjean: Allow production to run without SendGrid (#1312)
+ * @ericholscher: Split staff payouts into Stripe and non-Stripe phases (#1311)
+ * @ericholscher: Sort and filter staff payout list by % changed (#1310)
+ * @davidfischer: Cloud config file for working on codebase with agents with isolation (#1250)
+ * @ericholscher: Add celery beat task to publish queue depth to CloudWatch (#1196)
+
 
 Version v6.2.0
 --------------
