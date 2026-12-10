@@ -131,8 +131,10 @@ if env.bool("ADSERVER_HTTPS", default=False):
 # See: https://anymail.readthedocs.io
 # --------------------------------------------------------------------------
 INSTALLED_APPS += ["anymail"]
-EMAIL_BACKEND = "anymail.backends.sendgrid.EmailBackend"
-ANYMAIL = {"SENDGRID_API_KEY": env("SENDGRID_API_KEY")}
+# Any Django or anymail backend can be used instead of SendGrid
+EMAIL_BACKEND = env("EMAIL_BACKEND", default="anymail.backends.sendgrid.EmailBackend")
+if EMAIL_BACKEND == "anymail.backends.sendgrid.EmailBackend":
+    ANYMAIL = {"SENDGRID_API_KEY": env("SENDGRID_API_KEY")}
 
 
 # User upload storage
@@ -304,6 +306,12 @@ if "ethicalads_ext.embedding" in INSTALLED_APPS:
     CELERY_BEAT_SCHEDULE["every-day-analyze-advertiser-urls"] = {
         "task": "ethicalads_ext.embedding.tasks.daily_analyze_advertiser_urls",
         "schedule": crontab(hour="4", minute="30"),
+    }
+if "ethicalads_ext.monitoring" in INSTALLED_APPS:
+    # Publish queue depth to CloudWatch for celery ASG autoscaling
+    CELERY_BEAT_SCHEDULE["every-minute-publish-queue-depth"] = {
+        "task": "ethicalads_ext.monitoring.tasks.publish_celery_queue_depth",
+        "schedule": crontab(),  # Every minute
     }
 
 

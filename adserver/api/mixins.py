@@ -67,5 +67,6 @@ class GeoIpMixin:
             response["X-Adserver-Continent"] = str(request.geo.continent)
             response["X-Adserver-Latitude"] = str(request.geo.lat)
             response["X-Adserver-Longitude"] = str(request.geo.lng)
+            response["X-Adserver-Asn"] = str(request.geo.asn)
 
         return response

@@ -158,6 +158,10 @@ class UtilsTest(TestCase):
         request.geo = GeolocationData()
         self.assertFalse(is_asn_ratelimited(request))
 
+        # Invalid (non-integer) ASN
+        request.geo.asn = "invalid"
+        self.assertFalse(is_asn_ratelimited(request))
+
         # ASN not in ADSERVER_ASNS_TO_RATELIMIT
         request.geo.asn = 20473
         self.assertFalse(is_asn_ratelimited(request))

@@ -8,6 +8,8 @@ import urllib
 from collections import namedtuple
 from datetime import datetime
 from datetime import timedelta
+from decimal import ROUND_HALF_UP
+from decimal import Decimal
 
 import stripe
 from django.conf import settings
@@ -404,12 +406,16 @@ class FlightListView(AdvertiserAccessMixin, UserPassesTestMixin, ListView):
                 flight_groups_dict[f.state] = {
                     "state": f.state,
                     "flights": [],
-                    "total_budget": 0.0,
+                    "total_budget": Decimal("0.00"),
                 }
             flight_groups_dict[f.state]["flights"].append(f)
-            flight_groups_dict[f.state]["total_budget"] += float(
-                f.projected_total_value()
+            # Round each flight's projected value to cents using the same
+            # ROUND_HALF_UP rule as Django's floatformat:2 so the group total
+            # matches the sum of the displayed flight budgets.
+            flight_budget = Decimal(str(f.projected_total_value())).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
             )
+            flight_groups_dict[f.state]["total_budget"] += flight_budget
 
         context.update(
             {
@@ -1271,14 +1277,6 @@ class BaseProxyView(View):
                 geo_data.metro,
             )
             reason = "Invalid targeting impression"
-        elif is_asn_ratelimited(request):
-            log.log(
-                self.log_security_level,
-                "Too many requests from this ASN, Publisher: [%s], ASN: [%s]",
-                offer.publisher,
-                request.geo.asn,
-            )
-            reason = "ASN Ratelimited impression"
         elif self.impression_type == CLICKS and is_click_ratelimited(request):
             log.log(
                 self.log_level,
@@ -1295,6 +1293,16 @@ class BaseProxyView(View):
                 user_agent,
             )
             reason = "Ratelimited view impression"
+        elif self.impression_type == VIEWS and is_asn_ratelimited(request):
+            # Lower to `self.log_level` once we have a better idea
+            # how many events this triggers
+            log.log(
+                self.log_security_level,
+                "Too many requests from this ASN, Publisher: [%s], ASN: [%s]",
+                offer.publisher,
+                request.geo.asn,
+            )
+            reason = "ASN Ratelimited impression"
         elif offer and offer.os_family != parsed_ua.os.family:
             log.log(
                 self.log_level,

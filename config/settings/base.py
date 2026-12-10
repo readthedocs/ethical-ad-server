@@ -378,6 +378,8 @@ CRISPY_TEMPLATE_PACK = "bootstrap4"
 ACCOUNT_ADAPTER = "adserver.auth.adapters.AdServerAccountAdapter"
 ACCOUNT_LOGIN_ON_PASSWORD_RESET = True
 ACCOUNT_MAX_EMAIL_ADDRESSES = 1
+# Don't email unknown users who try a password reset
+ACCOUNT_EMAIL_UNKNOWN_ACCOUNTS = False
 # https://docs.allauth.org/en/dev/account/advanced.html#custom-user-models
 ACCOUNT_USER_MODEL_USERNAME_FIELD = None
 ACCOUNT_SIGNUP_FIELDS = ["email*", "password1*", "password2*"]
@@ -593,6 +595,7 @@ if ADSERVER_ANALYZER_BACKEND and ADSERVER_EXT:
 if ADSERVER_EXT:
     INSTALLED_APPS.append("ethicalads_ext.etl")
     INSTALLED_APPS.append("ethicalads_ext.support")
+    INSTALLED_APPS.append("ethicalads_ext.monitoring")
 
 # Whether Do Not Track is enabled for the ad server
 ADSERVER_DO_NOT_TRACK = False
