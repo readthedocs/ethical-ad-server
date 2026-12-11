@@ -150,6 +150,91 @@ class FormTests(TestCase):
             form.errors["__all__"], ["The end date must come after the start date"]
         )
 
+    def test_flight_form_niche_distance(self):
+        # Default initial niche_distance is 0.6 when flight has no niche targeting
+        form = FlightForm(instance=self.flight)
+        self.assertEqual(form.fields["niche_distance"].initial, 0.6)
+
+        base_data = {
+            "name": self.flight.name,
+            "cpc": 0.0,
+            "cpm": 1.0,
+            "sold_clicks": 0,
+            "sold_impressions": 100_000,
+            "live": True,
+            "priority_multiplier": 1,
+            "start_date": get_ad_day().date(),
+            "end_date": get_ad_day().date() + datetime.timedelta(days=2),
+            "include_countries": "",
+            "exclude_countries": "",
+            "include_keywords": "",
+        }
+
+        # Submitting niche_distance without niche_urls does not set niche_targeting
+        data = {**base_data, "niche_distance": 0.6, "niche_urls": ""}
+        form = FlightForm(data=data, instance=self.flight)
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertIsNone(form.cleaned_data["niche_distance"])
+        flight = form.save()
+        self.assertEqual(flight.niche_targeting, 0.0)
+        self.assertNotIn("niche_targeting", flight.targeting_parameters)
+
+        # Whitespace-only niche_urls also does not set niche_targeting
+        data = {**base_data, "niche_distance": 0.5, "niche_urls": "   \n  "}
+        form = FlightForm(data=data, instance=self.flight)
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertIsNone(form.cleaned_data["niche_distance"])
+        flight = form.save()
+        self.assertEqual(flight.niche_targeting, 0.0)
+        self.assertNotIn("niche_targeting", flight.targeting_parameters)
+
+        # Submitting niche_urls without niche_distance defaults to 0.6
+        data = {
+            **base_data,
+            "niche_distance": "",
+            "niche_urls": "https://example.com/niche1/",
+        }
+        form = FlightForm(data=data, instance=self.flight)
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.cleaned_data["niche_distance"], 0.6)
+        flight = form.save()
+        self.assertEqual(flight.niche_targeting, 0.6)
+
+        # Submitting niche_urls with an explicit niche_distance uses that value
+        data = {
+            **base_data,
+            "niche_distance": 0.4,
+            "niche_urls": "https://example.com/niche1/",
+        }
+        form = FlightForm(data=data, instance=self.flight)
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.cleaned_data["niche_distance"], 0.4)
+        flight = form.save()
+        self.assertEqual(flight.niche_targeting, 0.4)
+
+        # Unbound form for flight with existing niche_targeting uses its value
+        form = FlightForm(instance=flight)
+        self.assertEqual(form.fields["niche_distance"].initial, 0.4)
+
+        # Clearing niche_urls removes niche_targeting and associated URLs even if niche_distance is submitted
+        data = {**base_data, "niche_distance": 0.6, "niche_urls": ""}
+        form = FlightForm(data=data, instance=flight)
+        self.assertTrue(form.is_valid(), form.errors)
+        flight = form.save()
+        self.assertEqual(flight.niche_targeting, 0.0)
+        self.assertNotIn("niche_targeting", flight.targeting_parameters)
+        self.assertEqual(flight.analyzedadvertiserurl_set.count(), 0)
+
+        # Invalid niche_distance with niche_urls still fails validation
+        data = {
+            **base_data,
+            "niche_distance": 1.5,
+            "niche_urls": "https://example.com/niche1/",
+        }
+        form = FlightForm(data=data, instance=flight)
+        self.assertFalse(form.is_valid())
+        self.assertIn("niche_distance", form.errors)
+
     def test_ad_type_required(self):
         self.ad_data["ad_types"] = []
         form = AdvertisementForm(

@@ -125,6 +125,8 @@ class FlightForm(FlightMixin, forms.ModelForm):
     we would need a way to let folks make adjustments and it automatically changes the price.
     """
 
+    DEFAULT_NICHE_DISTANCE = 0.6
+
     # This is just a helper field used in JavaScript to ease flight price computation
     # This field is *not* displayed in the Django admin because only fields in Meta.fields are displayed
     budget = forms.FloatField(
@@ -164,6 +166,7 @@ class FlightForm(FlightMixin, forms.ModelForm):
         max_value=1.0,
         step_size=0.01,
         required=False,
+        initial=DEFAULT_NICHE_DISTANCE,
         help_text=_(
             "Distance to target URLs for niche targeting [0.0, 1.0]. Lower means more finely targeted."
         ),
@@ -351,6 +354,16 @@ class FlightForm(FlightMixin, forms.ModelForm):
                     )
         return "\n".join(niche_urls)
 
+    def clean(self):
+        cleaned_data = super().clean()
+        if "niche_urls" in cleaned_data and "niche_distance" in cleaned_data:
+            if cleaned_data["niche_urls"]:
+                if cleaned_data["niche_distance"] is None:
+                    cleaned_data["niche_distance"] = self.DEFAULT_NICHE_DISTANCE
+            else:
+                cleaned_data["niche_distance"] = None
+        return cleaned_data
+
     def save(self, commit=True):
         if not self.instance.targeting_parameters:
             # This can happen if the flight was setup with no targeting at all
@@ -402,14 +415,11 @@ class FlightForm(FlightMixin, forms.ModelForm):
 
         flight = super().save(commit)
 
-        # If the flight has niche URLs, normalize and set them
-        if (
-            self.cleaned_data["niche_urls"]
-            and "adserver.analyzer" in settings.INSTALLED_APPS
-        ):
+        # Update niche URLs on the flight if analyzer is installed
+        if commit and "adserver.analyzer" in settings.INSTALLED_APPS:
             from adserver.analyzer.models import AnalyzedAdvertiserUrl  # noqa
 
-            urls = self.cleaned_data["niche_urls"].split("\n")
+            urls = self.cleaned_data["niche_urls"].splitlines()
             AnalyzedAdvertiserUrl.set_urls_on_flight(flight, urls)
 
         return flight
