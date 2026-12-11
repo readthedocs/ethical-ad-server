@@ -5,6 +5,17 @@ CHANGELOG
 .. Then it is formatted and copied into this file.
 .. This is included by docs/developer/changelog.rst
 
+
+Version v6.3.1
+--------------
+
+Minor changes to fix a DuckDB/Postgres issue in v6.3.0.
+
+:Date: December 11, 2026
+
+ * @davidfischer: DuckDB 2.0 issue - go to 2.0.1 (#1327)
+
+
 Version v6.3.0
 --------------
 
