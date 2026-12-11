@@ -179,6 +179,7 @@ class FlightSerializer(serializers.ModelSerializer):
             "live",
             "cpc",
             "cpm",
+            "fixed_price",
             "targeting_parameters",
             "start_date",
             "end_date",

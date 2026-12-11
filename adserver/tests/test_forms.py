@@ -1,4 +1,5 @@
 import datetime
+from decimal import Decimal
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
@@ -7,6 +8,7 @@ from django_dynamic_fixture import get
 from ..forms import AdvertisementForm
 from ..forms import FlightAdminForm
 from ..forms import FlightForm
+from ..forms import FlightRenewForm
 from ..models import AdType
 from ..models import Advertisement
 from ..models import Campaign
@@ -103,6 +105,38 @@ class FormTests(TestCase):
         form = FlightAdminForm(data=data)
         self.assertTrue(form.is_valid())
 
+        # A flight can't combine fixed_price with CPM or CPC
+        data["fixed_price"] = 1000.0
+        form = FlightAdminForm(data=data)
+        self.assertFalse(form.is_valid())
+        self.assertEqual(
+            form.errors["__all__"],
+            ["A flight cannot combine a fixed price with CPC or CPM"],
+        )
+
+        # A fixed price flight requires takeover=True
+        data["cpm"] = 0.0
+        form = FlightAdminForm(data=data)
+        self.assertFalse(form.is_valid())
+        self.assertEqual(
+            form.errors["__all__"],
+            ["A fixed price is only valid for takeover flights"],
+        )
+
+        # A takeover flight requires hard_stop=True
+        data["takeover"] = True
+        form = FlightAdminForm(data=data)
+        self.assertFalse(form.is_valid())
+        self.assertEqual(
+            form.errors["__all__"],
+            ["A takeover flight must have hard stop enabled"],
+        )
+
+        # Valid fixed_price flight with cpc=0, cpm=0, takeover=True, and hard_stop=True
+        data["hard_stop"] = True
+        form = FlightAdminForm(data=data)
+        self.assertTrue(form.is_valid(), form.errors)
+
     def test_flight_form(self):
         new_name = "New Name"
         data = {
@@ -149,6 +183,72 @@ class FormTests(TestCase):
         self.assertEqual(
             form.errors["__all__"], ["The end date must come after the start date"]
         )
+
+        # fixed_price is admin-only, but editing an existing fixed-price flight
+        # still prevents combining it with CPC or CPM
+        self.assertNotIn("fixed_price", form.fields)
+        self.flight.takeover = True
+        self.flight.hard_stop = True
+        self.flight.fixed_price = Decimal("700.00")
+        self.flight.save()
+
+        data["end_date"] = data["start_date"] + datetime.timedelta(days=6)
+        form = FlightForm(data=data, instance=self.flight)
+        self.assertFalse(form.is_valid())
+        self.assertEqual(
+            form.errors["__all__"],
+            ["A flight cannot combine a fixed price with CPC or CPM"],
+        )
+
+        data["cpm"] = 0.0
+        form = FlightForm(data=data, instance=self.flight)
+        self.assertTrue(form.is_valid(), form.errors)
+
+    def test_flight_renew_form_preserves_fixed_price(self):
+        self.flight.takeover = True
+        self.flight.hard_stop = True
+        self.flight.fixed_price = Decimal("700.00")
+        self.flight.cpc = 0
+        self.flight.cpm = 0
+        self.flight.save()
+
+        data = {
+            "name": "Renewed Flight",
+            "campaign": self.campaign.pk,
+            "cpc": 0.0,
+            "cpm": 1.0,
+            "sold_clicks": 0,
+            "sold_impressions": 0,
+            "live": True,
+            "start_date": get_ad_day().date(),
+            "end_date": get_ad_day().date() + datetime.timedelta(days=6),
+        }
+
+        # Renewing a fixed-price flight with CPM > 0 fails validation
+        form = FlightRenewForm(
+            data=data,
+            advertiser=self.campaign.advertiser,
+            flight=self.flight,
+        )
+        self.assertNotIn("fixed_price", form.fields)
+        self.assertFalse(form.is_valid())
+        self.assertEqual(
+            form.errors["__all__"],
+            ["A flight cannot combine a fixed price with CPC or CPM"],
+        )
+
+        # Renewing with cpc=0 and cpm=0 succeeds and copies fixed_price and takeover
+        data["cpm"] = 0.0
+        form = FlightRenewForm(
+            data=data,
+            advertiser=self.campaign.advertiser,
+            flight=self.flight,
+        )
+        self.assertTrue(form.is_valid(), form.errors)
+        renewed = form.save()
+        self.assertTrue(renewed.takeover)
+        self.assertTrue(renewed.hard_stop)
+        self.assertEqual(renewed.fixed_price, Decimal("700.00"))
 
     def test_ad_type_required(self):
         self.ad_data["ad_types"] = []

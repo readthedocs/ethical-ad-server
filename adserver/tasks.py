@@ -3,16 +3,21 @@
 import datetime
 import logging
 from collections import defaultdict
+from decimal import ROUND_HALF_UP
+from decimal import Decimal
 
 from django.conf import settings
 from django.contrib.sites.shortcuts import get_current_site
 from django.core import mail
 from django.core.cache import cache
 from django.db.models import Count
+from django.db.models import DecimalField
 from django.db.models import F
 from django.db.models import FloatField
 from django.db.models import Q
 from django.db.models import Sum
+from django.db.models import Value
+from django.db.models.functions import Coalesce
 from django.template.loader import render_to_string
 from django.utils import timezone
 from django.utils.crypto import get_random_string
@@ -677,6 +682,164 @@ def daily_update_rotations(day=None):
         )
 
 
+def _allocate_fixed_revenue(impressions, daily_revenue):
+    """
+    Distribute ``daily_revenue`` across ``impressions`` and save to the database.
+
+    Weights proportionally by views (falling back to offers, then equal weight).
+    Any sub-cent rounding remainder is applied to the highest-weighted row so the
+    sum across all rows equals ``daily_revenue`` exactly.
+    """
+    if not impressions:
+        return
+
+    total_views = sum(imp.views for imp in impressions)
+    if total_views > 0:
+        weights = [imp.views for imp in impressions]
+    else:
+        total_offers = sum(imp.offers for imp in impressions)
+        if total_offers > 0:
+            weights = [imp.offers for imp in impressions]
+        else:
+            weights = [1 for _ in impressions]
+
+    total_weight = sum(weights)
+    shares = []
+    max_weight_idx = 0
+    for idx, weight in enumerate(weights):
+        if weight > weights[max_weight_idx]:
+            max_weight_idx = idx
+        if weight == 0:
+            shares.append(None)
+        else:
+            share = (daily_revenue * Decimal(weight) / Decimal(total_weight)).quantize(
+                Decimal("0.0001"), rounding=ROUND_HALF_UP
+            )
+            shares.append(share)
+
+    allocated = sum((s for s in shares if s is not None), Decimal("0.0000"))
+    remainder = daily_revenue - allocated
+    if remainder != 0:
+        shares[max_weight_idx] = (
+            shares[max_weight_idx] or Decimal("0.0000")
+        ) + remainder
+
+    for imp, share in zip(impressions, shares):
+        AdImpression.objects.using("default").filter(pk=imp.pk).update(
+            fixed_revenue=share
+        )
+
+
+@app.task()
+def daily_update_fixed_revenue(day=None):
+    """
+    Attribute daily fixed-price revenue to AdImpressions for active fixed-price flights.
+
+    For live paid flights with ``fixed_price > 0`` whose date range includes ``day``:
+    - Distributes ``flight.daily_fixed_price(day)`` proportionally by views across the
+      flight's ``AdImpression`` rows on ``day`` (falling back to offers).
+    - On zero-impression days, creates/uses an ``AdImpression`` row for each targeted
+      publisher (using the flight's first live ad) so revenue still accrues.
+
+    Paused/stopped flights (``live=False``) do not accrue new revenue on ``day``;
+    past days that already ran are preserved when backfilling historical reports.
+
+    :arg day: An optional datetime or date object representing a day
+    """
+    start_date, _ = get_day(day)
+    target_date = start_date.date()
+    today = get_ad_day().date()
+
+    log.info("Updating fixed revenue for %s", target_date)
+
+    # Clear fixed_revenue on any impressions for target_date whose flight no longer has a fixed_price
+    AdImpression.objects.using("default").filter(
+        date=target_date,
+        fixed_revenue__isnull=False,
+    ).filter(
+        Q(advertisement__flight__fixed_price__isnull=True)
+        | Q(advertisement__flight__fixed_price__lte=0)
+    ).update(fixed_revenue=None)
+
+    flights = (
+        Flight.objects.filter(
+            campaign__campaign_type=PAID_CAMPAIGN,
+            fixed_price__gt=0,
+            start_date__lte=target_date,
+            end_date__gte=target_date,
+        )
+        .select_related("campaign")
+        .order_by("pk")
+    )
+
+    for flight in flights:
+        daily_revenue = flight.daily_fixed_price(target_date)
+        if daily_revenue <= 0:
+            continue
+
+        impressions = list(
+            AdImpression.objects.using("default")
+            .filter(advertisement__flight=flight, date=target_date)
+            .order_by("pk")
+        )
+        has_delivery = any(imp.views > 0 or imp.offers > 0 for imp in impressions)
+
+        if flight.live:
+            if has_delivery:
+                _allocate_fixed_revenue(impressions, daily_revenue)
+            else:
+                publishers = list(
+                    Publisher.objects.filter(
+                        slug__in=flight.included_publishers
+                    ).order_by("pk")
+                )
+                ad = (
+                    flight.advertisements.filter(live=True).order_by("pk").first()
+                    or flight.advertisements.order_by("pk").first()
+                )
+                if not publishers or not ad:
+                    log.warning(
+                        "Cannot accrue zero-impression fixed revenue for flight %s on %s: "
+                        "missing targeted publishers or advertisement",
+                        flight,
+                        target_date,
+                    )
+                    continue
+
+                target_impressions = []
+                for publisher in publishers:
+                    imp, _ = AdImpression.objects.using("default").get_or_create(
+                        publisher=publisher,
+                        advertisement=ad,
+                        date=target_date,
+                    )
+                    target_impressions.append(imp)
+
+                target_pks = {imp.pk for imp in target_impressions}
+                stale_pks = [
+                    imp.pk
+                    for imp in impressions
+                    if imp.pk not in target_pks and imp.fixed_revenue is not None
+                ]
+                if stale_pks:
+                    AdImpression.objects.using("default").filter(
+                        pk__in=stale_pks
+                    ).update(fixed_revenue=None)
+
+                _allocate_fixed_revenue(target_impressions, daily_revenue)
+        else:
+            # Paused/stopped/completed flight:
+            # - For today (or future), stop accruing immediately.
+            # - For past days, preserve/recalculate days where the flight actually ran.
+            if target_date >= today:
+                if impressions:
+                    AdImpression.objects.using("default").filter(
+                        pk__in=[imp.pk for imp in impressions]
+                    ).update(fixed_revenue=None)
+            elif has_delivery:
+                _allocate_fixed_revenue(impressions, daily_revenue)
+
+
 @app.task()
 def daily_update_advertisers(day=None):
     """
@@ -707,7 +870,12 @@ def daily_update_advertisers(day=None):
             total_clicks=Sum("clicks"),
             total_spend=Sum(
                 (F("clicks") * F("advertisement__flight__cpc"))
-                + (F("views") * F("advertisement__flight__cpm") / 1000),
+                + (F("views") * F("advertisement__flight__cpm") / 1000)
+                + Coalesce(
+                    F("fixed_revenue"),
+                    Value(Decimal("0.0000")),
+                    output_field=DecimalField(),
+                ),
                 output_field=FloatField(),
             ),
         )
@@ -766,7 +934,12 @@ def daily_update_publishers(day=None):
                 total_clicks=Sum("clicks"),
                 total_revenue=Sum(
                     (F("clicks") * F("advertisement__flight__cpc"))
-                    + (F("views") * F("advertisement__flight__cpm") / 1000),
+                    + (F("views") * F("advertisement__flight__cpm") / 1000)
+                    + Coalesce(
+                        F("fixed_revenue"),
+                        Value(Decimal("0.0000")),
+                        output_field=DecimalField(),
+                    ),
                     output_field=FloatField(),
                     default=0,
                 ),
@@ -817,8 +990,9 @@ def update_previous_day_reports(day=None):
     daily_update_geos(start_date)
     daily_update_placements(start_date)
     daily_update_impressions(start_date)
-    daily_update_advertisers(start_date)  # Important: after daily_update_impressions
-    daily_update_publishers(start_date)  # Important: after daily_update_impressions
+    daily_update_fixed_revenue(start_date)  # Important: after daily_update_impressions
+    daily_update_advertisers(start_date)  # Important: after daily_update_fixed_revenue
+    daily_update_publishers(start_date)  # Important: after daily_update_fixed_revenue
     daily_update_keywords(start_date)
     daily_update_uplift(start_date)
     daily_update_domains(start_date)
@@ -1083,9 +1257,11 @@ def notify_of_completed_flights():
     completed_flights_by_advertiser = defaultdict(list)
     for flight in Flight.objects.filter(live=True).select_related():
         # Check for hard stopped flights
-        # Takeover flights always stop on their end date
+        # Takeover and fixed-price flights always stop on their end date
         # since they don't stop based on clicks/views sold
-        if (flight.hard_stop or flight.takeover) and flight.end_date <= cutoff.date():
+        if (
+            flight.hard_stop or flight.takeover or flight.fixed_price
+        ) and flight.end_date <= cutoff.date():
             log.info("Flight %s is being hard stopped.", flight)
             value_remaining = round(flight.value_remaining(), 2)
             flight_url = generate_absolute_url(flight.get_absolute_url())
@@ -1113,6 +1289,7 @@ def notify_of_completed_flights():
             )
         elif (
             not flight.takeover
+            and not flight.fixed_price
             and flight.clicks_remaining() == 0
             and flight.views_remaining() == 0
             and AdImpression.objects.filter(
@@ -1168,8 +1345,11 @@ def notify_of_completed_flights():
                 "discount",
                 "cpc",
                 "cpm",
+                "fixed_price",
                 "sold_clicks",
                 "sold_impressions",
+                "takeover",
+                "hard_stop",
                 "campaign",
                 "auto_renew",  # New flight will also auto-renew
                 "auto_renew_payment_method",

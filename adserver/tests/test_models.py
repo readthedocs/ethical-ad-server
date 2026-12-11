@@ -1,5 +1,6 @@
 import datetime
 import tempfile
+from decimal import Decimal
 from unittest import mock
 
 from django.conf import settings
@@ -746,6 +747,143 @@ class TestAdModels(BaseAdModelsTestCase):
         self.flight.save()
 
         self.assertAlmostEqual(self.flight.projected_total_value(), 5.0)
+
+    def test_fixed_price_flight_calculations(self):
+        today = get_ad_day().date()
+        self.flight.cpc = 0
+        self.flight.cpm = 0
+        self.flight.sold_clicks = 0
+        self.flight.sold_impressions = 0
+        self.flight.takeover = True
+        self.flight.live = True
+        self.flight.start_date = today
+        self.flight.end_date = today + datetime.timedelta(days=6)  # 7 inclusive days
+        self.flight.fixed_price = Decimal("1000.00")
+        self.flight.save()
+
+        self.assertEqual(self.flight.duration_days(), 7)
+        self.assertAlmostEqual(self.flight.projected_total_value(), 1000.0)
+
+        # Verify daily_fixed_price sums across all 7 days to fixed_price exactly
+        daily_sum = sum(
+            (
+                self.flight.daily_fixed_price(today + datetime.timedelta(days=i))
+                for i in range(7)
+            ),
+            Decimal("0.0000"),
+        )
+        self.assertEqual(daily_sum, Decimal("1000.0000"))
+        self.assertEqual(self.flight.daily_fixed_price(today), Decimal("142.8571"))
+        self.assertEqual(
+            self.flight.daily_fixed_price(self.flight.end_date), Decimal("142.8574")
+        )
+        # Datetime input and out-of-range dates
+        self.assertEqual(
+            self.flight.daily_fixed_price(
+                datetime.datetime.combine(today, datetime.time(12, 0))
+            ),
+            Decimal("142.8571"),
+        )
+        self.assertEqual(
+            self.flight.daily_fixed_price(today - datetime.timedelta(days=1)),
+            Decimal("0.0000"),
+        )
+        self.assertEqual(
+            self.flight.daily_fixed_price(today + datetime.timedelta(days=7)),
+            Decimal("0.0000"),
+        )
+
+        # spend_today and total_value do not execute any DB queries
+        with self.assertNumQueries(0):
+            self.assertAlmostEqual(self.flight.spend_today(), 142.8571)
+            self.flight.total_value()
+
+        # Paused flight has $0 spend_today
+        self.flight.live = False
+        with self.assertNumQueries(0):
+            self.assertAlmostEqual(self.flight.spend_today(), 0.0)
+        self.flight.live = True
+
+        # Time-proportional total_value / value_remaining / percent_complete
+        before_start = datetime.datetime.combine(
+            today - datetime.timedelta(days=1),
+            datetime.time(12, 0),
+            tzinfo=datetime.UTC,
+        )
+        with mock.patch("adserver.models.timezone.now", return_value=before_start):
+            self.assertAlmostEqual(self.flight.total_value(), 0.0)
+            self.assertAlmostEqual(self.flight.value_remaining(), 1000.0)
+            self.assertAlmostEqual(self.flight.percent_complete(), 0.0)
+            self.assertAlmostEqual(self.flight.spend_today(), 0.0)
+
+        midpoint = datetime.datetime.combine(
+            today + datetime.timedelta(days=3),
+            datetime.time(12, 0),
+            tzinfo=datetime.UTC,
+        )
+        with mock.patch("adserver.models.timezone.now", return_value=midpoint):
+            self.assertAlmostEqual(self.flight.total_value(), 500.0, places=2)
+            self.assertAlmostEqual(self.flight.value_remaining(), 500.0, places=2)
+            self.assertAlmostEqual(self.flight.percent_complete(), 50.0, places=2)
+            self.assertAlmostEqual(self.flight.spend_today(), 142.8571)
+
+        after_end = datetime.datetime.combine(
+            today + datetime.timedelta(days=7),
+            datetime.time(12, 0),
+            tzinfo=datetime.UTC,
+        )
+        with mock.patch("adserver.models.timezone.now", return_value=after_end):
+            self.assertAlmostEqual(self.flight.total_value(), 1000.0)
+            self.assertAlmostEqual(self.flight.value_remaining(), 0.0)
+            self.assertAlmostEqual(self.flight.percent_complete(), 100.0)
+            self.assertAlmostEqual(self.flight.spend_today(), 0.0)
+
+        # Invalid date range safely returns 0
+        invalid = Flight(
+            name="Invalid",
+            slug="invalid",
+            campaign=self.campaign,
+            fixed_price=Decimal("500.00"),
+            start_date=today,
+            end_date=today - datetime.timedelta(days=1),
+        )
+        self.assertEqual(invalid.duration_days(), 0)
+        self.assertEqual(invalid.daily_fixed_price(), Decimal("0.0000"))
+        self.assertEqual(invalid.total_value(), 0.0)
+
+        # Fixed price of None / 0 returns 0 daily rate
+        self.flight.fixed_price = None
+        self.assertEqual(self.flight.daily_fixed_price(), Decimal("0.0000"))
+
+    @override_settings(STRIPE_ENABLED=True)
+    @mock.patch("adserver.models.Invoice.sync_from_stripe_data")
+    @mock.patch("adserver.models.stripe.Invoice.create")
+    @mock.patch("adserver.models.stripe.InvoiceItem.create")
+    def test_create_invoice_fixed_price(
+        self, mock_invoice_item, mock_invoice_create, mock_sync
+    ):
+        customer = mock.MagicMock(id="cus_test123")
+        mock_sync.return_value = mock.MagicMock(pk=None)
+
+        self.flight.cpc = 0
+        self.flight.cpm = 0
+        self.flight.fixed_price = Decimal("1500.00")
+        self.flight.save()
+
+        with mock.patch.object(
+            type(self.advertiser),
+            "djstripe_customer",
+            new_callable=mock.PropertyMock,
+            return_value=customer,
+        ):
+            Flight.create_invoice([self.flight])
+
+        mock_invoice_item.assert_called_once()
+        call_kwargs = mock_invoice_item.call_args.kwargs
+        self.assertEqual(call_kwargs["quantity"], 1)
+        self.assertEqual(call_kwargs["unit_amount_decimal"], Decimal("150000.00"))
+        self.assertIn("fixed price", call_kwargs["description"])
+        mock_invoice_create.assert_called_once()
 
     def test_duration_percent_complete(self):
         import pytz

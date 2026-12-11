@@ -283,6 +283,10 @@ class AdvertisingEnabledBackend(BaseAdDecisionBackend):
             # Skip filtering if the ad or campaign are specified
             return True
 
+        # Skip if the flight has passed its hard stop end date
+        if flight.hard_stop and flight.end_date < get_ad_day().date():
+            return False
+
         # Skip if we aren't meant to show to this country/state/dma
         if not flight.show_to_geo(self.geolocation, regions=regions):
             return False

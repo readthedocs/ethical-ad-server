@@ -38,6 +38,10 @@
     <dt>{% trans 'Cost per 1,000 impressions (CPM)' %}</dt>
     <dd>${{ flight.cpm|floatformat:2 }}</dd>
   {% endif %}
+  {% if flight.fixed_price %}
+    <dt>{% trans 'Fixed price' %}</dt>
+    <dd>${{ flight.fixed_price|floatformat:2 }}</dd>
+  {% endif %}
   {% if flight.discount %}
     <dt title="{% trans 'The price above includes this discount.' %}" data-toggle="tooltip" data-placement="left">{% trans 'Discount' %}</dt>
     <dd>{{ flight.discount }}</dd>

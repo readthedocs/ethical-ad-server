@@ -65,14 +65,29 @@ class AdvertisementMultipleChoiceField(forms.ModelMultipleChoiceField):
 
 
 class FlightMixin:
-    """Ensure the flight can't have both CPC and CPM."""
+    """Validate flight pricing and date constraints."""
 
     def clean(self):
         cleaned_data = super().clean()
         cpc = cleaned_data.get("cpc") or 0
         cpm = cleaned_data.get("cpm") or 0
+        fixed_price = cleaned_data.get("fixed_price", self.instance.fixed_price) or 0
+        takeover = cleaned_data.get("takeover", self.instance.takeover)
+        hard_stop = cleaned_data.get("hard_stop", self.instance.hard_stop)
         if cpc > 0 and cpm > 0:
             raise forms.ValidationError(_("A flight cannot have both CPC & CPM"))
+        if fixed_price > 0 and (cpc > 0 or cpm > 0):
+            raise forms.ValidationError(
+                _("A flight cannot combine a fixed price with CPC or CPM")
+            )
+        if fixed_price > 0 and not takeover:
+            raise forms.ValidationError(
+                _("A fixed price is only valid for takeover flights")
+            )
+        if takeover and not hard_stop:
+            raise forms.ValidationError(
+                _("A takeover flight must have hard stop enabled")
+            )
 
         start_date = cleaned_data.get("start_date")
         end_date = cleaned_data.get("end_date")
@@ -107,6 +122,7 @@ class FlightAdminForm(FlightMixin, forms.ModelForm):
             "sold_clicks",
             "cpm",
             "sold_impressions",
+            "fixed_price",
             "daily_cap",
             "targeting_parameters",
             "traffic_fill",
@@ -576,6 +592,10 @@ class FlightRenewForm(FlightMixin, FlightCreateForm):
         # Sets self.advertiser
         super().__init__(*args, **kwargs)
 
+        # Preserve admin-only fields before validation since they aren't form fields
+        self.instance.takeover = self.old_flight.takeover
+        self.instance.hard_stop = self.old_flight.hard_stop
+        self.instance.fixed_price = self.old_flight.fixed_price
         self.fields["advertisements"].queryset = self.old_flight.advertisements.all()
 
     def create_form_helper(self):
@@ -662,6 +682,9 @@ class FlightRenewForm(FlightMixin, FlightCreateForm):
             "priority_multiplier",
             "traffic_cap",
             "discount",
+            "fixed_price",
+            "takeover",
+            "hard_stop",
         ):
             setattr(instance, field, getattr(self.old_flight, field))
         instance.save()

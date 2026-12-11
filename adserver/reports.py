@@ -121,14 +121,16 @@ class AdvertiserReport(BaseReport):
             results[index]["clicks"] += impression.clicks
 
             # Calculate advertiser cost if the offer resulted in an ad impression
-            # There's no revenue for offers with no views/clicks
+            # There's no revenue for offers with no views/clicks unless fixed_revenue is set
             if hasattr(impression, "advertisement"):
                 results[index]["cost"] += (
-                    impression.clicks * float(impression.advertisement.flight.cpc)
-                ) + (
-                    impression.views
-                    * float(impression.advertisement.flight.cpm)
-                    / 1000.0
+                    (impression.clicks * float(impression.advertisement.flight.cpc))
+                    + (
+                        impression.views
+                        * float(impression.advertisement.flight.cpm)
+                        / 1000.0
+                    )
+                    + float(getattr(impression, "fixed_revenue", None) or 0)
                 )
             elif hasattr(impression, "spend"):
                 results[index]["cost"] += float(impression.spend)
@@ -242,14 +244,16 @@ class PublisherReport(BaseReport):
             results[index]["clicks"] += impression.clicks
 
             # Calculate our revenue if the offer resulted in an ad impression
-            # There's no revenue for offers with no views/clicks
+            # There's no revenue for offers with no views/clicks unless fixed_revenue is set
             if getattr(impression, "advertisement", None):
                 results[index]["revenue"] += (
-                    impression.clicks * float(impression.advertisement.flight.cpc)
-                ) + (
-                    impression.views
-                    * float(impression.advertisement.flight.cpm)
-                    / 1000.0
+                    (impression.clicks * float(impression.advertisement.flight.cpc))
+                    + (
+                        impression.views
+                        * float(impression.advertisement.flight.cpm)
+                        / 1000.0
+                    )
+                    + float(getattr(impression, "fixed_revenue", None) or 0)
                 )
             elif hasattr(impression, "revenue"):
                 # For the optimized indexes, the revenue is already calculated
