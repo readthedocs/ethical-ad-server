@@ -131,6 +131,7 @@ class AnalyzedAdvertiserUrl(BaseAnalyzedUrl):
         # Remove any URLs that are no longer associated with the flight
         for analyzed_url in cls.objects.filter(
             advertiser=flight.campaign.advertiser,
+            flights=flight,
         ).exclude(url__in=urls):
             analyzed_url.flights.remove(flight)
 

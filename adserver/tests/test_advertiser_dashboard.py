@@ -505,6 +505,7 @@ class TestAdvertiserDashboardViews(TestCase):
         resp = self.client.get(url)
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, self.flight.name)
+        self.assertEqual(resp.context["form"].fields["niche_distance"].initial, 0.6)
 
         new_name = "New Name"
 
