@@ -103,6 +103,7 @@ class PublisherPayoutView(StaffUserMixin, TemplateView):
     * min_change: Only show payouts that changed by at least this percent vs. last month
     * max_change: Only show payouts that changed by at most this percent vs. last month
     * sort: Sort by percent changed (``change``, ``-change``, or ``abs_change``)
+      or by CTR (``ctr`` or ``-ctr``)
     """
 
     SORT_OPTIONS = (
@@ -110,6 +111,8 @@ class PublisherPayoutView(StaffUserMixin, TemplateView):
         ("-change", _("% change (high to low)")),
         ("change", _("% change (low to high)")),
         ("abs_change", _("Largest change (+/-)")),
+        ("-ctr", _("CTR (high to low)")),
+        ("ctr", _("CTR (low to high)")),
     )
 
     template_name = "adserver/staff/publisher-payout-list.html"
@@ -176,11 +179,13 @@ class PublisherPayoutView(StaffUserMixin, TemplateView):
             if report:
                 due_balance = report["total"]["revenue_share"]
                 due_str = "{:.2f}".format(due_balance)
-                ctr_str = "{:.2f}".format(report["total"]["ctr"])
+                ctr = report["total"]["ctr"]
+                ctr_str = "{:.2f}".format(ctr)
 
             else:
                 due_balance = current_payout.amount
                 due_str = "{:.2f}".format(due_balance)
+                ctr = None
                 ctr_str = "Unknown"
 
             if due_balance < float(settings.ADSERVER_MINIMUM_PAYOUT):
@@ -190,6 +195,7 @@ class PublisherPayoutView(StaffUserMixin, TemplateView):
             payout_context = dict(
                 total=due_str,
                 ctr=ctr_str,
+                ctr_value=ctr,
                 **data,
             )
 
@@ -255,17 +261,18 @@ class PublisherPayoutView(StaffUserMixin, TemplateView):
 
     @staticmethod
     def _sort_key(sort):
-        """Return a sort key for payout items; payouts with no change always sort last."""
+        """Return a sort key for payout items; payouts with no value always sort last."""
+        field = "ctr_value" if sort.lstrip("-") == "ctr" else "change"
 
         def key(item):
-            change = item[1].get("change")
-            if change is None:
+            value = item[1].get(field)
+            if value is None:
                 return (1, 0)
-            if sort == "-change":
-                return (0, -change)
+            if sort.startswith("-"):
+                return (0, -value)
             if sort == "abs_change":
-                return (0, -abs(change))
-            return (0, change)
+                return (0, -abs(value))
+            return (0, value)
 
         return key
 
