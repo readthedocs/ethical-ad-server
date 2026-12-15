@@ -1,6 +1,7 @@
 import tempfile
 from datetime import datetime as dt
 from datetime import timedelta
+from decimal import Decimal
 from unittest.mock import Mock
 from unittest.mock import patch
 
@@ -16,6 +17,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django_dynamic_fixture import get
 
+from ..models import Advertisement
 from ..models import Advertiser
 from ..models import Campaign
 from ..models import Flight
@@ -26,6 +28,7 @@ from ..models import PublisherPayout
 from ..staff.forms import CreateAdvertiserForm
 from ..staff.forms import CreatePublisherForm
 from ..staff.views import PublisherFinishPayoutView
+from ..tasks import daily_update_fixed_revenue
 from ..tasks import daily_update_impressions
 from ..tasks import daily_update_publishers
 from .common import ONE_PIXEL_PNG_BYTES
@@ -678,3 +681,62 @@ class PublisherPayoutTests(TestCase):
             # We're checking that it's not showing "N/A" which would indicate the bug
             # Using a simpler assertion that doesn't depend on exact HTML formatting
             self.assertNotContains(response, "N/A")
+
+    def test_fixed_price_takeover_included_in_payout(self):
+        """Takeover fixed-price daily earnings automatically tabulate into publisher payouts."""
+        cache.clear()
+        self.addCleanup(cache.clear)
+
+        last_month = timezone.now().replace(day=1) - timedelta(days=1)
+        prev_day = last_month - timedelta(days=1)
+        self.publisher2.created = prev_day
+        self.publisher2.revenue_share_percentage = 70.0
+        self.publisher2.save()
+
+        # 2-day takeover flight for $200 gross ($100/day -> $70/day revshare = $140 total)
+        takeover_flight = get(
+            Flight,
+            name="Publisher2 Takeover",
+            slug="publisher2-takeover",
+            campaign=self.ad1.flight.campaign,
+            cpc=0,
+            cpm=0,
+            sold_clicks=0,
+            sold_impressions=0,
+            takeover=True,
+            hard_stop=True,
+            live=True,
+            start_date=prev_day.date(),
+            end_date=last_month.date(),
+            fixed_price=Decimal("200.00"),
+            targeting_parameters={"include_publishers": [self.publisher2.slug]},
+        )
+        takeover_ad = get(
+            Advertisement,
+            name="Takeover Ad",
+            slug="takeover-ad-payout",
+            flight=takeover_flight,
+            live=True,
+            image=None,
+        )
+
+        # Day 1: served views; Day 2: zero-impression day (both accrue $100 gross)
+        get(
+            Offer,
+            advertisement=takeover_ad,
+            publisher=self.publisher2,
+            viewed=True,
+            clicked=False,
+            date=prev_day,
+        )
+        for day in (prev_day, last_month):
+            daily_update_impressions(day=day)
+            daily_update_fixed_revenue(day=day)
+            daily_update_publishers(day=day)
+
+        url = reverse("staff-publisher-payouts")
+        self.client.force_login(self.staff_user)
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, f"<span>{self.publisher2.name}</span>")
+        self.assertContains(response, "<td>$140.00</td>")

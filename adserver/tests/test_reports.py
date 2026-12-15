@@ -1,4 +1,5 @@
 import datetime
+from decimal import Decimal
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -34,6 +35,7 @@ from ..reports import OptimizedPublisherPaidReport
 from ..reports import PublisherGeoReport
 from ..reports import PublisherReport
 from ..tasks import daily_update_advertisers
+from ..tasks import daily_update_fixed_revenue
 from ..tasks import daily_update_geos
 from ..tasks import daily_update_impressions
 from ..tasks import daily_update_keywords
@@ -1299,6 +1301,87 @@ class TestReportClasses(TestReportsBase):
         self.assertAlmostEqual(report.total["ctr"], 100 * 1 / 4)
         self.assertAlmostEqual(report.total["ecpm"], calculate_ecpm(2.0, 4))
 
+    def test_fixed_revenue_reports_and_views(self):
+        today = get_ad_day().date()
+        takeover_flight = get(
+            Flight,
+            name="Takeover Flight",
+            slug="takeover-flight",
+            campaign=self.campaign,
+            cpc=0,
+            cpm=0,
+            sold_clicks=0,
+            sold_impressions=0,
+            takeover=True,
+            hard_stop=True,
+            live=True,
+            start_date=today,
+            end_date=today + datetime.timedelta(days=6),
+            fixed_price=Decimal("700.00"),
+            targeting_parameters={"include_publishers": [self.publisher2.slug]},
+        )
+        get(
+            Advertisement,
+            name="Takeover Ad",
+            slug="takeover-ad",
+            flight=takeover_flight,
+            ad_type=self.ad_type1,
+            live=True,
+            image=None,
+        )
+
+        # Accrue on a zero-impression day for publisher2 (70% revshare -> $70)
+        daily_update_fixed_revenue(today)
+        daily_update_publishers(today)
+        daily_update_advertisers(today)
+
+        # PublisherReport (AdImpression-backed)
+        pub_report = PublisherReport(
+            AdImpression.objects.filter(publisher=self.publisher2)
+        )
+        pub_report.generate()
+        self.assertEqual(len(pub_report.results), 1)
+        self.assertAlmostEqual(pub_report.total["revenue"], 100.0)
+        self.assertAlmostEqual(pub_report.total["revenue_share"], 70.0)
+
+        # OptimizedPublisherPaidReport (PublisherPaidImpression-backed)
+        paid_report = OptimizedPublisherPaidReport(
+            PublisherPaidImpression.objects.filter(publisher=self.publisher2)
+        )
+        paid_report.generate()
+        self.assertAlmostEqual(paid_report.total["revenue"], 100.0)
+        self.assertAlmostEqual(paid_report.total["revenue_share"], 70.0)
+
+        # AdvertiserReport (AdImpression-backed) & OptimizedAdvertiserReport
+        adv_flight_report = AdvertiserReport(
+            AdImpression.objects.filter(advertisement__flight=takeover_flight)
+        )
+        adv_flight_report.generate()
+        self.assertAlmostEqual(adv_flight_report.total["cost"], 100.0)
+
+        opt_adv_report = OptimizedAdvertiserReport(
+            AdvertiserImpression.objects.filter(advertiser=self.advertiser1)
+        )
+        opt_adv_report.generate()
+        # Includes $2 from self.flight1 (1 click * $2) + $100 from takeover_flight
+        self.assertAlmostEqual(opt_adv_report.total["cost"], 102.0)
+
+        # Zero-view fixed-revenue day renders in PublisherReportView & StaffPublisherReportView
+        self.client.force_login(self.staff_user)
+        pub_url = reverse(
+            "publisher_report", kwargs={"publisher_slug": self.publisher2.slug}
+        )
+        resp = self.client.get(pub_url)
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "$70.00")
+
+        staff_url = reverse("staff_publishers_report")
+        resp = self.client.get(staff_url)
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, self.publisher2.name)
+        self.assertContains(resp, "$102.00")
+        self.assertContains(resp, "$70.00")
+
 
 class TestReportTasks(TestReportsBase):
     def test_index_all_reports(self):
@@ -1307,11 +1390,13 @@ class TestReportTasks(TestReportsBase):
             patch("adserver.tasks.daily_update_keywords") as patched_keywords,
             patch("adserver.tasks.daily_update_placements") as patched_placements,
             patch("adserver.tasks.daily_update_uplift") as patched_uplift,
+            patch("adserver.tasks.daily_update_fixed_revenue") as patched_fixed_revenue,
         ):
             update_previous_day_reports()
 
             yesterday = get_ad_day() - datetime.timedelta(days=1)
             patched_geos.assert_called_with(yesterday)
+            patched_fixed_revenue.assert_called_with(yesterday)
 
             self.assertTrue(patched_geos.called)
             self.assertTrue(patched_keywords.called)
