@@ -1411,3 +1411,195 @@ class FixedRevenueTasksTests(BaseAdModelsTestCase):
         self.assertEqual(jan_total + feb_total, Decimal("1000.0000"))
         self.assertGreater(jan_total, Decimal("0"))
         self.assertGreater(feb_total, Decimal("0"))
+
+    def _total_fixed_revenue(self):
+        return sum(
+            AdImpression.objects.filter(
+                advertisement__flight=self.flight,
+                fixed_revenue__isnull=False,
+            ).values_list("fixed_revenue", flat=True),
+            Decimal("0.0000"),
+        )
+
+    def test_daily_update_fixed_revenue_pause_and_resume(self):
+        # 7-day $700 flight: run days 1-3, pause day 4, resume days 5-7 (same end_date)
+        start = self.today - datetime.timedelta(days=3)
+        end = start + datetime.timedelta(days=6)
+        self.flight.start_date = start
+        self.flight.end_date = end
+        self.flight.save()
+
+        # Days 1-3 accrue $100/day ($300 total)
+        for offset in range(3):
+            daily_update_fixed_revenue(start + datetime.timedelta(days=offset))
+        self.assertEqual(self._total_fixed_revenue(), Decimal("300.0000"))
+
+        # Day 4 (today): paused -> accrues $0
+        self.flight.live = False
+        self.flight.save()
+        daily_update_fixed_revenue(start + datetime.timedelta(days=3))
+        self.assertEqual(self._total_fixed_revenue(), Decimal("300.0000"))
+
+        # Days 5-7: resumed -> remaining $400 spreads across 3 remaining days
+        self.flight.live = True
+        self.flight.save()
+        for offset in range(4, 7):
+            daily_update_fixed_revenue(start + datetime.timedelta(days=offset))
+
+        self.assertEqual(self._total_fixed_revenue(), Decimal("700.0000"))
+
+    def test_daily_update_fixed_revenue_pause_and_extend_end_date(self):
+        # 7-day $700 flight: run days 1-3, pause day 4 and extend end_date by 1 day
+        start = self.today - datetime.timedelta(days=3)
+        end = start + datetime.timedelta(days=6)
+        self.flight.start_date = start
+        self.flight.end_date = end
+        self.flight.save()
+
+        # Days 1-3 accrue $100/day
+        for offset in range(3):
+            daily_update_fixed_revenue(start + datetime.timedelta(days=offset))
+
+        # Day 4 (today): paused and end_date pushed out by 1 day
+        self.flight.live = False
+        self.flight.end_date = end + datetime.timedelta(days=1)
+        self.flight.save()
+        daily_update_fixed_revenue(start + datetime.timedelta(days=3))
+
+        # Days 5-8: resumed -> remaining $400 spreads across 4 remaining days ($100/day)
+        self.flight.live = True
+        self.flight.save()
+        for offset in range(4, 8):
+            day = start + datetime.timedelta(days=offset)
+            daily_update_fixed_revenue(day)
+            day_imp = AdImpression.objects.get(
+                advertisement__flight=self.flight, date=day
+            )
+            self.assertEqual(day_imp.fixed_revenue, Decimal("100.0000"))
+
+        self.assertEqual(self._total_fixed_revenue(), Decimal("700.0000"))
+
+        # Re-running an earlier past day preserves its $100 allocation
+        day2 = start + datetime.timedelta(days=1)
+        daily_update_fixed_revenue(day2)
+        day2_imp = AdImpression.objects.get(
+            advertisement__flight=self.flight, date=day2
+        )
+        self.assertEqual(day2_imp.fixed_revenue, Decimal("100.0000"))
+        self.assertEqual(self._total_fixed_revenue(), Decimal("700.0000"))
+
+    def test_daily_update_fixed_revenue_extend_end_date_mid_flight(self):
+        # 7-day $700 flight: run days 1-3, then extend end_date by 3 days on day 4
+        start = self.today - datetime.timedelta(days=3)
+        end = start + datetime.timedelta(days=6)
+        self.flight.start_date = start
+        self.flight.end_date = end
+        self.flight.save()
+
+        # Days 1-2: zero-impression days ($100 each)
+        for offset in range(2):
+            daily_update_fixed_revenue(start + datetime.timedelta(days=offset))
+
+        # Day 3 (yesterday): 100 views on ad1 -> $100
+        yesterday = start + datetime.timedelta(days=2)
+        imp_y1 = AdImpression.objects.create(
+            publisher=self.publisher,
+            advertisement=self.ad1,
+            date=yesterday,
+            offers=120,
+            views=100,
+        )
+        daily_update_fixed_revenue(yesterday)
+        imp_y1.refresh_from_db()
+        self.assertEqual(imp_y1.fixed_revenue, Decimal("100.0000"))
+
+        # Day 4 (today): extend end_date by 3 days (7 remaining days: offsets 3..9)
+        self.flight.end_date = end + datetime.timedelta(days=3)
+        self.flight.save()
+
+        # Re-running yesterday with newly arrived views preserves yesterday's $100 total
+        # while re-splitting proportionally across ads
+        imp_y2 = AdImpression.objects.create(
+            publisher=self.publisher,
+            advertisement=self.ad2,
+            date=yesterday,
+            offers=120,
+            views=100,
+        )
+        daily_update_fixed_revenue(yesterday)
+        imp_y1.refresh_from_db()
+        imp_y2.refresh_from_db()
+        self.assertEqual(imp_y1.fixed_revenue, Decimal("50.0000"))
+        self.assertEqual(imp_y2.fixed_revenue, Decimal("50.0000"))
+
+        # Remaining $400 spreads across days 4..10 without exceeding $700
+        for offset in range(3, 10):
+            daily_update_fixed_revenue(start + datetime.timedelta(days=offset))
+        self.assertEqual(self._total_fixed_revenue(), Decimal("700.0000"))
+
+    def test_daily_update_fixed_revenue_push_start_date_and_never_exceeds_budget(self):
+        # 7-day $700 flight: days 1-2 accrue $200, then start_date is pushed to today
+        start = self.today - datetime.timedelta(days=2)
+        end = start + datetime.timedelta(days=6)
+        self.flight.start_date = start
+        self.flight.end_date = end
+        self.flight.save()
+
+        daily_update_fixed_revenue(start)
+        daily_update_fixed_revenue(start + datetime.timedelta(days=1))
+        self.assertEqual(self._total_fixed_revenue(), Decimal("200.0000"))
+
+        # Push start_date forward to today (5 days remaining: today..end)
+        self.flight.start_date = self.today
+        self.flight.save()
+
+        for offset in range(5):
+            daily_update_fixed_revenue(self.today + datetime.timedelta(days=offset))
+        self.assertEqual(self._total_fixed_revenue(), Decimal("700.0000"))
+
+        # Extending end_date after full fixed_price is already allocated allocates $0
+        extra_day = end + datetime.timedelta(days=1)
+        self.flight.end_date = extra_day
+        self.flight.save()
+        daily_update_fixed_revenue(extra_day)
+        self.assertFalse(
+            AdImpression.objects.filter(
+                advertisement__flight=self.flight,
+                date=extra_day,
+                fixed_revenue__isnull=False,
+            ).exists()
+        )
+        self.assertEqual(self._total_fixed_revenue(), Decimal("700.0000"))
+
+    def test_daily_update_fixed_revenue_clears_stale_today_on_date_shift_or_cap(self):
+        # Accrue today ($100), then push start_date to tomorrow -> today's stale allocation clears
+        daily_update_fixed_revenue(self.today)
+        imp_today = AdImpression.objects.get(
+            advertisement__flight=self.flight, date=self.today
+        )
+        self.assertEqual(imp_today.fixed_revenue, Decimal("100.0000"))
+
+        self.flight.start_date = self.today + datetime.timedelta(days=1)
+        self.flight.save()
+        daily_update_fixed_revenue(self.today)
+        imp_today.refresh_from_db()
+        self.assertIsNone(imp_today.fixed_revenue)
+
+        # If prior days already cover a lowered fixed_price, today's allocation clears to None
+        yesterday = self.today - datetime.timedelta(days=1)
+        self.flight.start_date = yesterday
+        self.flight.end_date = self.today + datetime.timedelta(days=5)
+        self.flight.fixed_price = Decimal("700.00")
+        self.flight.save()
+
+        daily_update_fixed_revenue(yesterday)  # $100
+        daily_update_fixed_revenue(self.today)  # $100
+        imp_today.refresh_from_db()
+        self.assertEqual(imp_today.fixed_revenue, Decimal("100.0000"))
+
+        self.flight.fixed_price = Decimal("100.00")
+        self.flight.save()
+        daily_update_fixed_revenue(self.today)
+        imp_today.refresh_from_db()
+        self.assertIsNone(imp_today.fixed_revenue)
+        self.assertEqual(self._total_fixed_revenue(), Decimal("100.0000"))

@@ -730,14 +730,52 @@ def _allocate_fixed_revenue(impressions, daily_revenue):
         )
 
 
+def _calculate_daily_fixed_revenue(
+    flight, target_date, other_accrued, existing_day_total, today
+):
+    """
+    Calculate the gross fixed revenue to allocate for ``flight`` on ``target_date``.
+
+    Spreads remaining unallocated funds (``flight.fixed_price - other_accrued``)
+    across the remaining days through ``flight.end_date`` so pausing or shifting dates
+    never causes total allocations to exceed ``flight.fixed_price`` or drop revenue.
+
+    For past days (``target_date < today``) that already have an allocation, preserves
+    the existing daily total (capped at remaining funds) so later date edits do not
+    retroactively alter historical totals while still allowing view-weight re-splits.
+    """
+    remaining_funds = max(
+        Decimal("0.0000"),
+        (flight.fixed_price - other_accrued).quantize(
+            Decimal("0.0001"), rounding=ROUND_HALF_UP
+        ),
+    )
+    if remaining_funds <= 0:
+        return Decimal("0.0000")
+
+    if target_date < today and existing_day_total > 0:
+        return min(existing_day_total, remaining_funds)
+
+    remaining_days = (flight.end_date - target_date).days + 1
+    if remaining_days <= 1:
+        return remaining_funds
+
+    return (remaining_funds / Decimal(remaining_days)).quantize(
+        Decimal("0.0001"), rounding=ROUND_HALF_UP
+    )
+
+
 @app.task()
 def daily_update_fixed_revenue(day=None):
     """
     Attribute daily fixed-price revenue to AdImpressions for active fixed-price flights.
 
     For live paid flights with ``fixed_price > 0`` whose date range includes ``day``:
-    - Distributes ``flight.daily_fixed_price(day)`` proportionally by views across the
-      flight's ``AdImpression`` rows on ``day`` (falling back to offers).
+    - Computes remaining unallocated funds from prior ``AdImpression.fixed_revenue`` rows
+      so total allocations never exceed ``flight.fixed_price`` and pauses or date shifts
+      smoothly spread remaining funds across the remaining days.
+    - Distributes the day's revenue proportionally by views across the flight's
+      ``AdImpression`` rows on ``day`` (falling back to offers).
     - On zero-impression days, creates/uses an ``AdImpression`` row for each targeted
       publisher (using the flight's first live ad) so revenue still accrues.
 
@@ -752,14 +790,21 @@ def daily_update_fixed_revenue(day=None):
 
     log.info("Updating fixed revenue for %s", target_date)
 
-    # Clear fixed_revenue on any impressions for target_date whose flight no longer has a fixed_price
+    # Clear fixed_revenue on any impressions for target_date whose flight no longer has a fixed_price.
+    # For today or future dates, also clear stale allocations if flight dates moved out of range.
+    # This is very defensive, but it basically would fix the data if a fixed revenue flight is started
+    # and then converted to a normal paid campaign.
+    stale_filter = Q(advertisement__flight__fixed_price__isnull=True) | Q(
+        advertisement__flight__fixed_price__lte=0
+    )
+    if target_date >= today:
+        stale_filter |= Q(advertisement__flight__start_date__gt=target_date) | Q(
+            advertisement__flight__end_date__lt=target_date
+        )
     AdImpression.objects.using("default").filter(
         date=target_date,
         fixed_revenue__isnull=False,
-    ).filter(
-        Q(advertisement__flight__fixed_price__isnull=True)
-        | Q(advertisement__flight__fixed_price__lte=0)
-    ).update(fixed_revenue=None)
+    ).filter(stale_filter).update(fixed_revenue=None)
 
     flights = (
         Flight.objects.filter(
@@ -773,16 +818,46 @@ def daily_update_fixed_revenue(day=None):
     )
 
     for flight in flights:
-        daily_revenue = flight.daily_fixed_price(target_date)
-        if daily_revenue <= 0:
-            continue
-
         impressions = list(
             AdImpression.objects.using("default")
             .filter(advertisement__flight=flight, date=target_date)
             .order_by("pk")
         )
         has_delivery = any(imp.views > 0 or imp.offers > 0 for imp in impressions)
+
+        # Paused/stopped/completed flight on today or future: stop accruing immediately.
+        if not flight.live and target_date >= today:
+            if impressions:
+                AdImpression.objects.using("default").filter(
+                    pk__in=[imp.pk for imp in impressions]
+                ).update(fixed_revenue=None)
+            continue
+
+        # Sum fixed_revenue already allocated on all earlier days plus any finalized
+        # past days (< today) after target_date so total allocations never exceed fixed_price.
+        other_accrued = AdImpression.objects.using("default").filter(
+            advertisement__flight=flight, fixed_revenue__isnull=False
+        ).filter(
+            Q(date__lt=target_date) | Q(date__gt=target_date, date__lt=today)
+        ).aggregate(total=Sum("fixed_revenue"))["total"] or Decimal("0.0000")
+        existing_day_total = sum(
+            (imp.fixed_revenue for imp in impressions if imp.fixed_revenue is not None),
+            Decimal("0.0000"),
+        )
+        daily_revenue = _calculate_daily_fixed_revenue(
+            flight,
+            target_date,
+            other_accrued=other_accrued,
+            existing_day_total=existing_day_total,
+            today=today,
+        )
+        if daily_revenue <= 0:
+            stale_pks = [imp.pk for imp in impressions if imp.fixed_revenue is not None]
+            if stale_pks:
+                AdImpression.objects.using("default").filter(pk__in=stale_pks).update(
+                    fixed_revenue=None
+                )
+            continue
 
         if flight.live:
             if has_delivery:
@@ -828,16 +903,14 @@ def daily_update_fixed_revenue(day=None):
 
                 _allocate_fixed_revenue(target_impressions, daily_revenue)
         else:
-            # Paused/stopped/completed flight:
-            # - For today (or future), stop accruing immediately.
-            # - For past days, preserve/recalculate days where the flight actually ran.
-            if target_date >= today:
-                if impressions:
-                    AdImpression.objects.using("default").filter(
-                        pk__in=[imp.pk for imp in impressions]
-                    ).update(fixed_revenue=None)
-            elif has_delivery:
+            # Paused/stopped/completed flight on a past day: preserve/re-split days that ran.
+            if has_delivery:
                 _allocate_fixed_revenue(impressions, daily_revenue)
+            elif existing_day_total > daily_revenue:
+                allocated_impressions = [
+                    imp for imp in impressions if imp.fixed_revenue is not None
+                ]
+                _allocate_fixed_revenue(allocated_impressions, daily_revenue)
 
 
 @app.task()
