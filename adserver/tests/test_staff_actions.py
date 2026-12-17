@@ -411,6 +411,36 @@ class PublisherPayoutTests(TestCase):
         response = self.client.get(url + "?min_change=abc&max_change=nan")
         self.assertEqual(sorted(publishers(response)), sorted([pub1, pub2]))
 
+    def test_list_view_ctr_sort(self):
+        url = reverse("staff-publisher-payouts")
+        self.client.force_login(self.staff_user)
+        cache.clear()
+        self.addCleanup(cache.clear)
+
+        last_month = timezone.now().replace(day=1) - timedelta(days=1)
+        self.publisher2.created = last_month
+        self.publisher2.save()
+
+        # Publisher 2 earns the same $70 but at a 50% CTR (publisher 1 is at 100%)
+        for x in range(100):
+            get(
+                Offer,
+                advertisement=self.ad1,
+                publisher=self.publisher2,
+                viewed=True,
+                clicked=x < 50,
+                date=last_month,
+            )
+        daily_update_impressions(day=last_month)
+        daily_update_publishers(day=last_month)
+
+        pub1, pub2 = self.publisher1.pk, self.publisher2.pk
+
+        response = self.client.get(url + "?sort=-ctr")
+        self.assertEqual([pub.pk for pub in response.context["payouts"]], [pub1, pub2])
+        response = self.client.get(url + "?sort=ctr")
+        self.assertEqual([pub.pk for pub in response.context["payouts"]], [pub2, pub1])
+
     def test_list_view_change_filter_excludes_missing_change(self):
         """Publishers with no previous payout are excluded when filtering by change."""
         url = reverse("staff-publisher-payouts")
