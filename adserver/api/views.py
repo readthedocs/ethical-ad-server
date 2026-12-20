@@ -533,7 +533,7 @@ class AdvertiserViewSet(viewsets.ReadOnlyModelViewSet):
             report = AdvertiserReport(flight_queryset)
             report.generate()
 
-            if report.total["views"]:
+            if report.total["views"] or report.total["cost"]:
                 flight_data = FlightSerializer(flight).data
                 flight_data["report"] = {
                     "total": report.total,
@@ -547,7 +547,7 @@ class AdvertiserViewSet(viewsets.ReadOnlyModelViewSet):
                     ad_report = AdvertiserReport(ad_queryset)
                     ad_report.generate()
 
-                    if ad_report.total["views"]:
+                    if ad_report.total["views"] or ad_report.total["cost"]:
                         ad_data = AdvertisementSerializer(ad).data
                         ad_data["report"] = {
                             "total": ad_report.total,

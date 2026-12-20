@@ -136,7 +136,7 @@
                                 {{ flight.percent_complete|floatformat:0 }}% complete
                                 </div>
                               </div>
-                              {% if flight.cpc or flight.cpm %}
+                              {% if flight.cpc or flight.cpm or flight.fixed_price %}
                                 <p class="text-center text-muted small">${{ flight.value_remaining|floatformat:2 }} / ${{ flight.projected_total_value|floatformat:2 }} remaining</p>
                               {% endif %}
                             </td>
