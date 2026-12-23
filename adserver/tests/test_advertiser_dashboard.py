@@ -956,9 +956,9 @@ class TestAdvertiserDashboardViews(TestCase):
         self.assertContains(response, self.ad1.name)
         # The link's GET args are broken out
         self.assertContains(response, ">https://example.com/signup</a>")
-        self.assertContains(response, ">utm_campaign</th>")
-        self.assertContains(response, ">q1</td>")
-        self.assertNotContains(response, ">ref</th>")
+        self.assertContains(response, "Link parameters")
+        self.assertContains(response, "utm_campaign: q1</li>")
+        self.assertNotContains(response, "ref: ")
 
         # Make it a reporter who can't access
         member = UserAdvertiserMember.objects.get(

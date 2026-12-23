@@ -1,24 +1,21 @@
 {% load i18n %}
 {% load ad_extras %}
-{% comment %}
-  Show an ad's click-through link with its GET args (UTM codes, etc.) broken out.
-  Expects `link` in the context.
-{% endcomment %}
+
+
+{# An ad's click-through link with its GET args (UTM codes, etc.) broken out. Used inside a <dl> #}
+
+
 <dt>{% trans 'Click-through link' %}</dt>
-<dd>
-  <small><a href="{{ link }}" title="{{ link }}">{{ link|url_without_query|truncatechars:50 }}</a></small>
-  {% with params=link|url_query_params %}
-    {% if params %}
-      <table class="table table-sm table-borderless w-auto small mt-1 mb-0">
-        <tbody>
-          {% for name, value in params %}
-            <tr>
-              <th scope="row" class="font-weight-normal text-muted text-nowrap py-0 pl-0 pr-3">{{ name }}</th>
-              <td class="py-0 px-0 text-break">{{ value }}</td>
-            </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    {% endif %}
-  {% endwith %}
-</dd>
+<dd><small><a href="{{ link }}" title="{{ link }}">{{ link|url_without_query|truncatechars:50 }}</a></small></dd>
+{% with params=link|url_query_params %}
+  {% if params %}
+    <dt>{% trans 'Link parameters' %}</dt>
+    <dd>
+      <ul>
+        {% for name, value in params %}
+          <li class="text-break">{{ name }}: {{ value }}</li>
+        {% endfor %}
+      </ul>
+    </dd>
+  {% endif %}
+{% endwith %}
