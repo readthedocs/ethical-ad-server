@@ -66,12 +66,12 @@ def url_query_params(url):
     Split a URL's query string into a list of (name, value) pairs.
 
     Used to show an ad's link with its UTM codes (and other GET args) broken out.
-    Blank values and repeated names are kept so the list matches the URL.
+    Params with blank values are left out.
     """
     if not url:
         return []
     query = urllib.parse.urlsplit(url).query
-    return urllib.parse.parse_qsl(query, keep_blank_values=True)
+    return urllib.parse.parse_qsl(query)
 
 
 @register.filter

@@ -958,6 +958,7 @@ class TestAdvertiserDashboardViews(TestCase):
         self.assertContains(response, ">https://example.com/signup</a>")
         self.assertContains(response, ">utm_campaign</th>")
         self.assertContains(response, ">q1</td>")
+        self.assertNotContains(response, ">ref</th>")
 
         # Make it a reporter who can't access
         member = UserAdvertiserMember.objects.get(
