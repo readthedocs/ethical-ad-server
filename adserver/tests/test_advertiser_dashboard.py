@@ -945,10 +945,19 @@ class TestAdvertiserDashboardViews(TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertTrue(response["location"].startswith("/accounts/login/"))
 
+        self.ad1.link = (
+            "https://example.com/signup?utm_source=ethicalads&utm_campaign=q1&ref="
+        )
+        self.ad1.save()
+
         self.client.force_login(self.user)
         response = self.client.get(url)
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, self.ad1.name)
+        # The link's GET args are broken out
+        self.assertContains(response, ">https://example.com/signup</a>")
+        self.assertContains(response, ">utm_campaign</th>")
+        self.assertContains(response, ">q1</td>")
 
         # Make it a reporter who can't access
         member = UserAdvertiserMember.objects.get(

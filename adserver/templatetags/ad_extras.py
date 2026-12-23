@@ -1,6 +1,7 @@
 """Custom template tags for advertisements."""
 
 import logging
+import urllib.parse
 
 from django import template
 from django.utils.safestring import mark_safe
@@ -57,3 +58,26 @@ def publisher_admin_role(user, publisher):
     Return True for staff.
     """
     return user.is_staff or user.has_publisher_admin_permission(publisher)
+
+
+@register.filter
+def url_query_params(url):
+    """
+    Split a URL's query string into a list of (name, value) pairs.
+
+    Used to show an ad's link with its UTM codes (and other GET args) broken out.
+    Blank values and repeated names are kept so the list matches the URL.
+    """
+    if not url:
+        return []
+    query = urllib.parse.urlsplit(url).query
+    return urllib.parse.parse_qsl(query, keep_blank_values=True)
+
+
+@register.filter
+def url_without_query(url):
+    """Return the URL without its query string or fragment."""
+    if not url:
+        return url
+    parts = urllib.parse.urlsplit(url)
+    return urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
