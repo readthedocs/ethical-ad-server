@@ -2,21 +2,30 @@
 
 from django.conf import settings
 from django.contrib import admin
+from django.utils.translation import gettext_lazy as _
 from simple_history.admin import SimpleHistoryAdmin
 
 from .models import AnalyzedAdvertiserUrl
 from .models import AnalyzedUrl
 
 
+class KeywordsDisplayMixin:
+    """Show keywords as a comma separated list instead of JSON."""
+
+    @admin.display(description=_("Keywords"))
+    def keywords_display(self, instance):
+        return ", ".join(instance.keywords or [])
+
+
 @admin.register(AnalyzedUrl)
-class AnalyzedUrlAdmin(SimpleHistoryAdmin):
+class AnalyzedUrlAdmin(KeywordsDisplayMixin, SimpleHistoryAdmin):
     """Django admin configuration for analyzed URLs."""
 
     list_display = (
         "url",
         "domain",
         "publisher",
-        "keywords",
+        "keywords_display",
         "last_analyzed_date",
         "visits_since_last_analyzed",
     )
@@ -30,14 +39,14 @@ class AnalyzedUrlAdmin(SimpleHistoryAdmin):
 
 
 @admin.register(AnalyzedAdvertiserUrl)
-class AnalyzedAdvertiserUrlAdmin(SimpleHistoryAdmin):
+class AnalyzedAdvertiserUrlAdmin(KeywordsDisplayMixin, SimpleHistoryAdmin):
     """Django admin configuration for analyzed ads."""
 
     list_display = (
         "url",
         "domain",
         "advertiser",
-        "keywords",
+        "keywords_display",
         "last_analyzed_date",
     )
     list_per_page = 500

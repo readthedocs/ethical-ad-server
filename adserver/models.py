@@ -1126,6 +1126,58 @@ class Flight(TimeStampedModel, IndestructibleModel):
     def get_days_display(self):
         return [day.capitalize() for day in self.days]
 
+    def get_traffic_cap_display(self):
+        """
+        Return the traffic cap in a human readable form for display.
+
+        Returns a list of ``(label, items)`` where each item is a dict
+        with a display ``name``, the ``cap`` and the current ``fill`` (or None)
+        both as percentages.
+        """
+        if not self.traffic_cap:
+            return []
+
+        traffic_fill = self.traffic_fill or {}
+        names = {
+            "publishers": dict(
+                Publisher.objects.filter(
+                    slug__in=self.traffic_cap.get("publishers", {})
+                ).values_list("slug", "name")
+            ),
+            "countries": COUNTRY_DICT,
+            "regions": dict(
+                Region.objects.filter(
+                    slug__in=self.traffic_cap.get("regions", {})
+                ).values_list("slug", "name")
+            ),
+        }
+        labels = {
+            "publishers": _("Publishers"),
+            "countries": _("Countries"),
+            "regions": _("Regions"),
+        }
+
+        def as_percent(value):
+            return None if value is None else round(value * 100, 1)
+
+        display = []
+        for key, label in labels.items():
+            caps = self.traffic_cap.get(key)
+            if not caps:
+                continue
+            fills = traffic_fill.get(key, {})
+            items = [
+                {
+                    "name": names[key].get(slug, slug),
+                    "cap": as_percent(cap),
+                    "fill": as_percent(fills.get(slug)),
+                }
+                for slug, cap in sorted(caps.items(), key=lambda kv: -kv[1])
+            ]
+            display.append((label, items))
+
+        return display
+
     def get_analyzed_urls_display(self):
         if "adserver.analyzer" not in settings.INSTALLED_APPS:
             return []

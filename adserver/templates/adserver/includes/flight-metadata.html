@@ -55,7 +55,18 @@
   {% endif %}
   {% if request.user.is_staff and flight.traffic_cap %}
     <dt title="{% trans 'A traffic cap is shown only to staff' %}" data-toggle="tooltip" data-placement="left">{% trans 'Traffic cap' %}  <span class="fa fa-lock fa-fw mr-2 text-muted" aria-hidden="true"></span></dt>
-    <dd>{{ flight.traffic_cap }}</dd>
+    <dd>
+      <ul class="list-unstyled mb-0">
+        {% for label, items in flight.get_traffic_cap_display %}
+          <li>
+            <span>{{ label }}:</span>
+            {% for item in items %}
+              <span>{{ item.name }} ({% blocktrans with cap=item.cap|floatformat %}max {{ cap }}%{% endblocktrans %}{% if item.fill is not None %}, {% blocktrans with fill=item.fill|floatformat %}now {{ fill }}%{% endblocktrans %}{% endif %})</span>{% if not forloop.last %}, {% endif %}
+            {% endfor %}
+          </li>
+        {% endfor %}
+      </ul>
+    </dd>
   {% endif %}
 
   <dt title="{% trans 'Determines which ad is chosen when a flight has multiple ads.' %}" data-toggle="tooltip" data-placement="left">{% trans 'Ad selection' %} <span class="fa fa-info-circle fa-fw mr-2 text-muted" aria-hidden="true"></span></dt>
@@ -130,7 +141,11 @@
          <li>{% blocktrans with value=flight.targeting_parameters.exclude_domains|join:", " %}Exclude domains: {{ value }}{% endblocktrans %}</li>
         {% endif %}
         {% if flight.targeting_parameters.mobile_traffic %}
-         <li>{% blocktrans with value=flight.targeting_parameters.mobile_traffic %}Mobile traffic: {{ value }}{% endblocktrans %}</li>
+         <li>
+           {% if flight.targeting_parameters.mobile_traffic == "exclude" %}{% trans 'Mobile traffic: excluded' %}
+           {% elif flight.targeting_parameters.mobile_traffic == "only" %}{% trans 'Mobile traffic: mobile only' %}
+           {% else %}{% blocktrans with value=flight.targeting_parameters.mobile_traffic %}Mobile traffic: {{ value }}{% endblocktrans %}{% endif %}
+         </li>
         {% endif %}
         {% if flight.campaign.publisher_group_display %}
           <li>{% blocktrans with value=flight.campaign.publisher_group_display|join:", " %}Networks: {{ value }}{% endblocktrans %}</li>

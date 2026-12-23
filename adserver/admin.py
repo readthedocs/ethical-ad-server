@@ -872,7 +872,9 @@ class AdBaseAdmin(RemoveDeleteMixin, admin.ModelAdmin):
         "modified",
         "created",
     )
-    list_display = readonly_fields[:-3]
+    list_display = tuple(
+        "keywords_display" if f == "keywords" else f for f in readonly_fields[:-3]
+    )
     list_select_related = ("advertisement", "publisher")
     list_filter = (
         "is_mobile",
@@ -895,6 +897,10 @@ class AdBaseAdmin(RemoveDeleteMixin, admin.ModelAdmin):
     def has_add_permission(self, request):
         """Clicks and views cannot be added through the admin."""
         return False
+
+    @admin.display(description=_("Keywords"))
+    def keywords_display(self, instance):
+        return ", ".join(instance.keywords or [])
 
 
 @admin.register(Offer)
