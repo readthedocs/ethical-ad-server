@@ -381,7 +381,19 @@ class PublisherFinishPayoutView(StaffUserMixin, DetailView):
         self.payout = self.publisher.payouts.exclude(status=PAID).last()
         if not self.payout:
             raise Http404("No payout found")
+        self.use_current_payout_method()
         return self.payout
+
+    def use_current_payout_method(self):
+        """
+        Pay by the publisher's current payout method.
+
+        The payout's method is copied from the publisher when the payout is emailed,
+        but the publisher can change it before we finish the payout.
+        The transfer always goes to the publisher's current account.
+        """
+        if self.payout.status != PAID and self.publisher.payout_method:
+            self.payout.method = self.publisher.payout_method
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -403,6 +415,23 @@ class PublisherFinishPayoutView(StaffUserMixin, DetailView):
                 request, _("This payout was already paid. Nothing was paid again.")
             )
             return redirect(self.payout.get_absolute_url())
+
+        self.use_current_payout_method()
+
+        # The method can change while this page is open. Don't mark the payout
+        # as paid when the payment that staff confirmed wouldn't be sent.
+        for method in (PAYOUT_STRIPE, PAYOUT_PAYPAL):
+            if request.POST.get(f"{method}-payout-confirm") and (
+                self.payout.method != method
+            ):
+                messages.warning(
+                    request,
+                    _(
+                        "The publisher's payout method changed. Nothing was sent. "
+                        "Check the details and try again."
+                    ),
+                )
+                return redirect("staff-finish-publisher-payout", self.publisher.slug)
 
         # Automatically handle payout via Stripe
         if self.payout.method == PAYOUT_STRIPE and self.request.POST.get(
