@@ -1,0 +1,21 @@
+{% load i18n %}
+{% load ad_extras %}
+
+
+{# An ad's click-through link with its GET args (UTM codes, etc.) broken out. Used inside a <dl> #}
+
+
+<dt>{% trans 'Click-through link' %}</dt>
+<dd><small><a href="{{ link }}" title="{{ link }}">{{ link|url_without_query|truncatechars:50 }}</a></small></dd>
+{% with params=link|url_query_params %}
+  {% if params %}
+    <dt>{% trans 'Link parameters' %}</dt>
+    <dd>
+      <ul>
+        {% for name, value in params %}
+          <li class="text-break">{{ name }}: {{ value }}</li>
+        {% endfor %}
+      </ul>
+    </dd>
+  {% endif %}
+{% endwith %}
