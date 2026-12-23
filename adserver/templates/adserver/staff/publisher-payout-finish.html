@@ -27,10 +27,10 @@
 
     <dt>{% trans 'Method' %}</dt>
     <dd>
-    {{ payout.publisher.get_payout_method_display }}:
+    {{ payout.get_method_display }}
     </dd>
 
-    {% if payout.publisher.paypal_email %}
+    {% if payout.method == "paypal" and payout.publisher.paypal_email %}
     <dt>{% trans 'User' %}</dt>
     <dd>
       <span id="payout-email">{{ payout.publisher.paypal_email }}</span>

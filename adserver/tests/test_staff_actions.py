@@ -642,6 +642,39 @@ class PublisherPayoutTests(TestCase):
         self.assertEqual(payout.status, "paid")
         self.assertEqual(payout.note, "Stripe Transfer: tr_12345")
 
+    @patch("adserver.staff.views.PublisherFinishPayoutView.pay_via_stripe_connect")
+    def test_finish_view_payout_method_changed(self, pay_via_stripe):
+        self.client.force_login(self.staff_user)
+        # Emailed as a PayPal payout, then the publisher switched to Stripe
+        payout = get(
+            PublisherPayout,
+            status="emailed",
+            publisher=self.publisher1,
+            amount=55,
+            date=timezone.now(),
+            method="paypal",
+        )
+        self.publisher1.payout_method = "stripe"
+        self.publisher1.paypal_email = "publisher@example.com"
+        self.publisher1.save()
+        pay_via_stripe.return_value = Mock(id="tr_12345")
+
+        finish_url = reverse(
+            "staff-finish-publisher-payout",
+            kwargs=dict(publisher_slug=self.publisher1.slug),
+        )
+        response = self.client.get(finish_url)
+        self.assertContains(response, "Stripe (Bank transfer, debit card)")
+        self.assertNotContains(response, "PayPal")
+        self.assertNotContains(response, "publisher@example.com")
+
+        data = {"stripe-payout-confirm": "on", "payout_id": payout.pk}
+        self.client.post(finish_url, data=data)
+        pay_via_stripe.assert_called_once()
+        payout.refresh_from_db()
+        self.assertEqual(payout.status, "paid")
+        self.assertEqual(payout.method, "stripe")
+
     @patch("adserver.staff.views.Transfer.sync_from_stripe_data")
     @patch("adserver.staff.views.stripe.Transfer.create")
     def test_stripe_transfer_idempotency_key(self, transfer_create, sync):
