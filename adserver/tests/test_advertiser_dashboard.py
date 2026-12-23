@@ -414,7 +414,7 @@ class TestAdvertiserDashboardViews(TestCase):
         self.assertContains(resp, "Exclude regions")
         self.assertContains(resp, "Exclude publishers")
         self.assertContains(resp, "Exclude domains")
-        self.assertContains(resp, "Mobile traffic: exclude")
+        self.assertContains(resp, "Mobile traffic: excluded")
         self.assertContains(resp, "Days: Saturday, Sunday")
 
         # Non-staff user should not see traffic cap even if set
@@ -428,6 +428,8 @@ class TestAdvertiserDashboardViews(TestCase):
         self.client.force_login(self.staff_user)
         resp = self.client.get(url)
         self.assertContains(resp, "Traffic cap")
+        self.assertContains(resp, "United States of America (max 50%)")
+        self.assertNotContains(resp, "{&#x27;countries&#x27;")
 
     def test_flight_create_view(self):
         url = reverse(

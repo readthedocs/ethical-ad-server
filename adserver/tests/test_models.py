@@ -245,6 +245,33 @@ class TestAdModels(BaseAdModelsTestCase):
         # Fill exceeds the cap - this flight is not eligible to be shown on the publisher
         self.assertFalse(self.flight.show_on_publisher(self.publisher))
 
+    def test_traffic_cap_display(self):
+        self.assertEqual(self.flight.get_traffic_cap_display(), [])
+
+        self.flight.traffic_cap = {
+            "publishers": {self.publisher.slug: 0.5},
+            "countries": {"US": 0.25, "CA": 0.125},
+        }
+        self.flight.traffic_fill = {"countries": {"US": 0.2}}
+        self.flight.save()
+
+        self.assertEqual(
+            self.flight.get_traffic_cap_display(),
+            [
+                (
+                    "Publishers",
+                    [{"name": self.publisher.name, "cap": 50.0, "fill": None}],
+                ),
+                (
+                    "Countries",
+                    [
+                        {"name": "United States of America", "cap": 25.0, "fill": 20.0},
+                        {"name": "Canada", "cap": 12.5, "fill": None},
+                    ],
+                ),
+            ],
+        )
+
     def test_domain_targeting(self):
         self.flight.targeting_parameters["include_domains"] = ["example.com"]
         self.flight.save()
