@@ -543,7 +543,7 @@ class Publisher(TimeStampedModel, IndestructibleModel):
         return 0
 
     def payout_url(self):
-        if self.payout_method == PAYOUT_STRIPE and self.djstripe_account.id:
+        if self.payout_method == PAYOUT_STRIPE and self.djstripe_account:
             return f"https://dashboard.stripe.com/connect/accounts/{self.djstripe_account.id}"
         if self.payout_method == PAYOUT_OPENCOLLECTIVE and self.open_collective_name:
             return f"https://opencollective.com/{self.open_collective_name}"

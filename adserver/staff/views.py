@@ -418,6 +418,21 @@ class PublisherFinishPayoutView(StaffUserMixin, DetailView):
 
         self.use_current_payout_method()
 
+        # The method can change while this page is open. Don't mark the payout
+        # as paid when the payment that staff confirmed wouldn't be sent.
+        for method in (PAYOUT_STRIPE, PAYOUT_PAYPAL):
+            if request.POST.get(f"{method}-payout-confirm") and (
+                self.payout.method != method
+            ):
+                messages.warning(
+                    request,
+                    _(
+                        "The publisher's payout method changed. Nothing was sent. "
+                        "Check the details and try again."
+                    ),
+                )
+                return redirect("staff-finish-publisher-payout", self.publisher.slug)
+
         # Automatically handle payout via Stripe
         if self.payout.method == PAYOUT_STRIPE and self.request.POST.get(
             "stripe-payout-confirm"

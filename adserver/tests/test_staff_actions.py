@@ -667,6 +667,15 @@ class PublisherPayoutTests(TestCase):
         self.assertContains(response, "Stripe (Bank transfer, debit card)")
         self.assertNotContains(response, "PayPal")
         self.assertNotContains(response, "publisher@example.com")
+        # No Stripe account is connected
+        self.assertContains(response, "No payment link for this publisher")
+
+        # The page was opened before the publisher switched
+        data = {"paypal-payout-confirm": "on", "payout_id": payout.pk}
+        response = self.client.post(finish_url, data=data, follow=True)
+        self.assertContains(response, "Nothing was sent")
+        payout.refresh_from_db()
+        self.assertEqual(payout.status, "emailed")
 
         data = {"stripe-payout-confirm": "on", "payout_id": payout.pk}
         self.client.post(finish_url, data=data)

@@ -26,12 +26,10 @@
     <dd>{{ payout.publisher }}</dd>
 
     <dt>{% trans 'Method' %}</dt>
-    <dd>
-    {{ payout.get_method_display }}
-    </dd>
+    <dd>{{ payout.get_method_display|default:_("Not set") }}</dd>
 
     {% if payout.method == "paypal" and payout.publisher.paypal_email %}
-    <dt>{% trans 'User' %}</dt>
+    <dt>{% trans 'PayPal email' %}</dt>
     <dd>
       <span id="payout-email">{{ payout.publisher.paypal_email }}</span>
       <button type="button" class="btn btn-sm btn-outline-secondary ml-2 copy-btn" data-copy-target="payout-email" title="{% trans 'Copy email' %}">
@@ -61,7 +59,7 @@
 
     <dt>{% trans 'Action' %}</dt>
     <dd>
-      <div class="ml-2 mb-5">
+      <div class="mb-4">
 
         {% if payout.status == 'emailed' and payout.publisher.payout_url %}
           {% if payout.method == "stripe" %}
@@ -85,6 +83,10 @@
           {% else %}
             <a href="{{ payout.publisher.payout_url }}" class="btn btn-sm btn-outline-secondary">{% trans "Send Money" %}</a>
           {% endif %}
+        {% elif payout.status == 'emailed' %}
+          {% trans "No payment link for this publisher. Send the payment manually before finishing." %}
+        {% else %}
+          {% trans "This payout hasn't been emailed, so it can't be sent from here." %}
         {% endif %}
 
       </div>
@@ -95,7 +97,7 @@
   {% csrf_token %}
   <input type="hidden" name="payout_id" value="{{ payout.pk }}">
   <input type="submit" value="{% trans "Finish payout" %}" class="btn btn-primary">
-  <p class="small">{% trans "This will mark the payout as paid" %}</p>
+  <p class="small">{% trans "This will send the payment if it's checked above, and mark the payout as paid" %}</p>
 
 </form>
 
