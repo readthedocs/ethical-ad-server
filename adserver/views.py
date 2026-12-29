@@ -35,6 +35,7 @@ from django.shortcuts import get_object_or_404
 from django.shortcuts import redirect
 from django.shortcuts import render
 from django.template.loader import render_to_string
+from django.urls import NoReverseMatch
 from django.urls import reverse
 from django.urls import reverse_lazy
 from django.utils import timezone
@@ -312,6 +313,43 @@ def dashboard(request):
             "month_start": month_start,
         },
     )
+
+
+class AdvertiserChooseView(LoginRequiredMixin, TemplateView):
+    """
+    Send a user to a page for their advertiser without needing its slug.
+
+    ``/advertisers/choose/<next_name>/`` redirects to the URL named ``next_name``
+    for the user's advertiser if they have exactly one,
+    otherwise it lists their advertisers to pick from.
+    This lets emails link to "your billing page" for any advertiser.
+    """
+
+    template_name = "adserver/advertiser/choose.html"
+
+    def get_next_url(self, advertiser):
+        url = reverse(
+            self.kwargs["next_name"], kwargs={"advertiser_slug": advertiser.slug}
+        )
+        if self.request.GET:
+            url += f"?{self.request.GET.urlencode()}"
+        return url
+
+    def get(self, request, *args, **kwargs):
+        # Only URLs that take just an advertiser slug can be chosen
+        try:
+            reverse(self.kwargs["next_name"], kwargs={"advertiser_slug": "slug"})
+        except NoReverseMatch:
+            raise Http404 from None
+
+        advertisers = request.user.advertisers.order_by("name")
+        next_urls = [(adv, self.get_next_url(adv)) for adv in advertisers]
+
+        if len(next_urls) == 1:
+            return redirect(next_urls[0][1])
+
+        context = self.get_context_data(next_urls=next_urls, **kwargs)
+        return self.render_to_response(context)
 
 
 class AdvertiserMainView(AdvertiserAccessMixin, UserPassesTestMixin, DetailView):

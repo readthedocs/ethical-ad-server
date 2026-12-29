@@ -16,6 +16,7 @@ from .views import AdvertisementUpdateView
 from .views import AdvertiserAuthorizedUsersInviteView
 from .views import AdvertiserAuthorizedUsersRemoveView
 from .views import AdvertiserAuthorizedUsersView
+from .views import AdvertiserChooseView
 from .views import AdvertiserDomainReportView
 from .views import AdvertiserFlightReportView
 from .views import AdvertiserGeoReportView
@@ -159,6 +160,11 @@ urlpatterns = [
         name="publisher_uplift_report_export",
     ),
     # Advertiser management and reporting
+    path(
+        r"advertisers/choose/<str:next_name>/",
+        AdvertiserChooseView.as_view(),
+        name="advertiser_choose",
+    ),
     path(
         r"advertiser/<slug:advertiser_slug>/",
         AdvertiserMainView.as_view(),

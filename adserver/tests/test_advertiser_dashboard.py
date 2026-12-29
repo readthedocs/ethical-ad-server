@@ -198,6 +198,50 @@ class TestAdvertiserDashboardViews(TestCase):
             response, f"Month to date overview for {self.advertiser.name}"
         )
 
+    def test_advertiser_choose(self):
+        url = reverse("advertiser_choose", args=["advertiser_stripe_portal"])
+
+        # Anonymous users are sent to log in
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(response["location"].startswith("/accounts/login/"))
+
+        # A single advertiser redirects straight there, keeping the query string
+        self.client.force_login(self.user)
+        response = self.client.get(
+            reverse("advertiser_choose", args=["advertiser_report"]),
+            {"start_date": "2026-01-01"},
+        )
+        self.assertRedirects(
+            response,
+            reverse("advertiser_report", args=[self.advertiser.slug])
+            + "?start_date=2026-01-01",
+            fetch_redirect_response=False,
+        )
+
+        # URL names that don't take just an advertiser slug are a 404
+        for next_name in ("flight_detail", "dashboard-home", "nonexistent"):
+            response = self.client.get(reverse("advertiser_choose", args=[next_name]))
+            self.assertEqual(response.status_code, 404)
+
+        # Several advertisers get a list to choose from
+        other = get(Advertiser, name="Other Advertiser", slug="other-advertiser")
+        self.user.advertisers.add(other)
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(
+            response, reverse("advertiser_stripe_portal", args=[other.slug])
+        )
+        self.assertContains(
+            response,
+            reverse("advertiser_stripe_portal", args=[self.advertiser.slug]),
+        )
+
+        # No advertisers explains why there's nothing to choose
+        self.client.force_login(self.staff_user)
+        response = self.client.get(url)
+        self.assertContains(response, "does not have access to any advertisers")
+
     def test_flight_list_view(self):
         url = reverse("flight_list", kwargs={"advertiser_slug": self.advertiser.slug})
 
