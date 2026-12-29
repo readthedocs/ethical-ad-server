@@ -44,6 +44,7 @@ from .views import PublisherAdvertiserReportView
 from .views import PublisherAuthorizedUsersInviteView
 from .views import PublisherAuthorizedUsersRemoveView
 from .views import PublisherAuthorizedUsersView
+from .views import PublisherChooseView
 from .views import PublisherEmbedView
 from .views import PublisherFallbackAdsCreateView
 from .views import PublisherFallbackAdsDetailView
@@ -316,6 +317,11 @@ urlpatterns = [
         name="advertiser_stripe_portal",
     ),
     # Publisher management and reporting
+    path(
+        r"publishers/choose/<str:next_name>/",
+        PublisherChooseView.as_view(),
+        name="publisher_choose",
+    ),
     path(
         r"publisher/<slug:publisher_slug>/",
         PublisherMainView.as_view(),

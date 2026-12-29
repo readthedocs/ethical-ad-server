@@ -84,6 +84,32 @@ class TestPublisherDashboardViews(TestCase):
 
         self.factory = RequestFactory()
 
+    def test_publisher_choose(self):
+        url = reverse("publisher_choose", args=["publisher_payouts"])
+        self.client.force_login(self.user)
+
+        response = self.client.get(url)
+        self.assertContains(response, "does not have access to any publishers")
+
+        self.user.publishers.add(self.publisher1)
+        response = self.client.get(url)
+        self.assertRedirects(
+            response, reverse("publisher_payouts", args=[self.publisher1.slug])
+        )
+
+        self.user.publishers.add(self.publisher2)
+        response = self.client.get(url)
+        for publisher in (self.publisher1, self.publisher2):
+            self.assertContains(
+                response, reverse("publisher_payouts", args=[publisher.slug])
+            )
+
+        # Advertiser pages can't be chosen for a publisher
+        response = self.client.get(
+            reverse("publisher_choose", args=["advertiser_report"])
+        )
+        self.assertEqual(response.status_code, 404)
+
     def test_publisher_overview(self):
         url = reverse("publisher_main", args=[self.publisher1.slug])
 
