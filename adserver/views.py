@@ -35,6 +35,7 @@ from django.shortcuts import get_object_or_404
 from django.shortcuts import redirect
 from django.shortcuts import render
 from django.template.loader import render_to_string
+from django.urls import NoReverseMatch
 from django.urls import reverse
 from django.urls import reverse_lazy
 from django.utils import timezone
@@ -312,6 +313,85 @@ def dashboard(request):
             "month_start": month_start,
         },
     )
+
+
+class BaseChooseView(LoginRequiredMixin, TemplateView):
+    """
+    Send a user to a page for their advertiser or publisher without needing its slug.
+
+    ``/advertisers/choose/<next_name>/`` redirects to the URL named ``next_name``
+    for the user's advertiser if they have exactly one,
+    otherwise it lists their advertisers to pick from. Publishers work the same way.
+    This lets emails link to "your billing page" for any advertiser.
+    """
+
+    template_name = "adserver/choose.html"
+    slug_url_kwarg = None
+    title = None
+    choose_message = None
+    empty_message = None
+
+    def get_accounts(self):
+        raise NotImplementedError("Subclasses implement this method")
+
+    def get_next_url(self, slug):
+        url = reverse(self.kwargs["next_name"], kwargs={self.slug_url_kwarg: slug})
+        if self.request.GET:
+            url += f"?{self.request.GET.urlencode()}"
+        return url
+
+    def get(self, request, *args, **kwargs):
+        # Only URLs that take just an advertiser or publisher slug can be chosen
+        try:
+            self.get_next_url("slug")
+        except NoReverseMatch:
+            raise Http404 from None
+
+        next_urls = [
+            (account, self.get_next_url(account.slug))
+            for account in self.get_accounts().order_by("name")
+        ]
+
+        if len(next_urls) == 1:
+            return redirect(next_urls[0][1])
+
+        context = self.get_context_data(
+            next_urls=next_urls,
+            title=self.title,
+            message=self.choose_message if next_urls else self.empty_message,
+            **kwargs,
+        )
+        return self.render_to_response(context)
+
+
+class AdvertiserChooseView(BaseChooseView):
+    """Send a user to a page for their advertiser."""
+
+    slug_url_kwarg = "advertiser_slug"
+    title = _("Choose an advertiser")
+    choose_message = _(
+        "You have access to more than one advertiser. "
+        "Which one do you want to continue with?"
+    )
+    empty_message = _("Your account does not have access to any advertisers.")
+
+    def get_accounts(self):
+        return self.request.user.advertisers
+
+
+class PublisherChooseView(BaseChooseView):
+    """Send a user to a page for their publisher."""
+
+    slug_url_kwarg = "publisher_slug"
+    title = _("Choose a publisher")
+    choose_message = _(
+        "You have access to more than one publisher. "
+        "Which one do you want to continue with?"
+    )
+    empty_message = _("Your account does not have access to any publishers.")
+
+    def get_accounts(self):
+        return self.request.user.publishers
 
 
 class AdvertiserMainView(AdvertiserAccessMixin, UserPassesTestMixin, DetailView):

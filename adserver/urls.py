@@ -16,6 +16,7 @@ from .views import AdvertisementUpdateView
 from .views import AdvertiserAuthorizedUsersInviteView
 from .views import AdvertiserAuthorizedUsersRemoveView
 from .views import AdvertiserAuthorizedUsersView
+from .views import AdvertiserChooseView
 from .views import AdvertiserDomainReportView
 from .views import AdvertiserFlightReportView
 from .views import AdvertiserGeoReportView
@@ -43,6 +44,7 @@ from .views import PublisherAdvertiserReportView
 from .views import PublisherAuthorizedUsersInviteView
 from .views import PublisherAuthorizedUsersRemoveView
 from .views import PublisherAuthorizedUsersView
+from .views import PublisherChooseView
 from .views import PublisherEmbedView
 from .views import PublisherFallbackAdsCreateView
 from .views import PublisherFallbackAdsDetailView
@@ -159,6 +161,11 @@ urlpatterns = [
         name="publisher_uplift_report_export",
     ),
     # Advertiser management and reporting
+    path(
+        r"advertisers/choose/<str:next_name>/",
+        AdvertiserChooseView.as_view(),
+        name="advertiser_choose",
+    ),
     path(
         r"advertiser/<slug:advertiser_slug>/",
         AdvertiserMainView.as_view(),
@@ -310,6 +317,11 @@ urlpatterns = [
         name="advertiser_stripe_portal",
     ),
     # Publisher management and reporting
+    path(
+        r"publishers/choose/<str:next_name>/",
+        PublisherChooseView.as_view(),
+        name="publisher_choose",
+    ),
     path(
         r"publisher/<slug:publisher_slug>/",
         PublisherMainView.as_view(),

@@ -1,0 +1,28 @@
+{% extends 'adserver/base.html' %}
+{% load i18n %}
+
+
+{% block title %}{{ title }}{% endblock title %}
+
+
+{% block breadcrumbs %}
+<li class="breadcrumb-item">
+  <a href="{% url 'dashboard-home' %}">{% trans 'Home' %}</a>
+</li>
+<li class="breadcrumb-item active">{{ title }}</li>
+{% endblock breadcrumbs %}
+
+
+{% block content_container %}
+<h1>{{ title }}</h1>
+
+<p>{{ message }}</p>
+
+{% if next_urls %}
+<ul>
+  {% for account, url in next_urls %}
+  <li><a href="{{ url }}">{{ account.name }}</a></li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% endblock content_container %}
