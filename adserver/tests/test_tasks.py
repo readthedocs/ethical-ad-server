@@ -35,6 +35,7 @@ from ..tasks import daily_update_placements
 from ..tasks import daily_update_publishers
 from ..tasks import daily_update_regiontopic
 from ..tasks import daily_update_uplift
+from ..tasks import disable_hard_stopped_publishers
 from ..tasks import disable_inactive_publishers
 from ..tasks import notify_of_autorenewing_flights
 from ..tasks import notify_of_completed_flights
@@ -637,6 +638,35 @@ class TasksTest(BaseAdModelsTestCase):
         messages = backend.retrieve_messages()
         self.assertEqual(len(messages), 1)
         self.assertEqual(len(mail.outbox), 1)
+
+    def test_disable_hard_stopped_publishers(self):
+        backend = get_backend()
+        backend.reset_messages()
+        today = get_ad_day().date()
+
+        # No date set, and the last day isn't over yet
+        for hard_stop_date in (None, today):
+            self.publisher.hard_stop_date = hard_stop_date
+            self.publisher.save()
+            disable_hard_stopped_publishers()
+            self.publisher.refresh_from_db()
+            self.assertFalse(self.publisher.disabled)
+        self.assertEqual(len(backend.retrieve_messages()), 0)
+
+        self.publisher.hard_stop_date = today - datetime.timedelta(days=1)
+        self.publisher.save()
+        disable_hard_stopped_publishers()
+        self.publisher.refresh_from_db()
+        self.assertTrue(self.publisher.disabled)
+        self.assertIsNone(self.publisher.hard_stop_date)
+        self.assertEqual(len(backend.retrieve_messages()), 1)
+
+        # Staff can re-enable the publisher without it being disabled again
+        self.publisher.disabled = False
+        self.publisher.save()
+        disable_hard_stopped_publishers()
+        self.publisher.refresh_from_db()
+        self.assertFalse(self.publisher.disabled)
 
 
 class AggregationTaskTests(BaseAdModelsTestCase):
