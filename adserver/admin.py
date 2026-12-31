@@ -153,8 +153,6 @@ class PublisherAdmin(RemoveDeleteMixin, SimpleHistoryAdmin):
         "name",
         "slug",
         "report",
-        "disabled",
-        "hard_stop_date",
         "revenue_share_percentage",
         "payout_method",
         "unauthed_ad_decisions",
@@ -164,16 +162,7 @@ class PublisherAdmin(RemoveDeleteMixin, SimpleHistoryAdmin):
         "allow_house_campaigns",
         "record_views",
     )
-    list_editable = (
-        "disabled",
-        "hard_stop_date",
-        "allow_paid_campaigns",
-        "allow_affiliate_campaigns",
-        "allow_community_campaigns",
-        "allow_house_campaigns",
-    )
     list_filter = (
-        "disabled",
         "payout_method",
         "unauthed_ad_decisions",
         "allow_paid_campaigns",
@@ -182,10 +171,7 @@ class PublisherAdmin(RemoveDeleteMixin, SimpleHistoryAdmin):
         "allow_house_campaigns",
         "record_views",
     )
-    # Every row submits several fields when saving the list
-    # Keep this well under settings.DATA_UPLOAD_MAX_NUMBER_FIELDS (default 1,000)
-    list_per_page = 100
-    list_max_show_all = 100
+    list_per_page = 500
     prepopulated_fields = {"slug": ("name",)}
     raw_id_fields = ("djstripe_account",)
     readonly_fields = ("publisher_group_list", "modified", "created")
