@@ -1524,6 +1524,29 @@ def disable_inactive_publishers(days=60, draft_only=False, dry_run=False):
 
 
 @app.task()
+def disable_hard_stopped_publishers():
+    """Disable publishers whose hard stop date has passed."""
+    for publisher in Publisher.objects.filter(
+        disabled=False, hard_stop_date__lt=get_ad_day().date()
+    ):
+        log.info("Publisher %s is being hard stopped.", publisher)
+        hard_stop_date = publisher.hard_stop_date
+
+        # Clear the date so the publisher isn't disabled again if staff re-enable them
+        publisher.disabled = True
+        publisher.hard_stop_date = None
+        publisher.save()
+
+        publisher_url = generate_absolute_url(publisher.get_absolute_url())
+        slack_message(
+            "adserver/slack/generic-message.slack",
+            {
+                "text": f"Publisher {publisher.name} was disabled after its hard stop date ({hard_stop_date}). {publisher_url}"
+            },
+        )
+
+
+@app.task()
 def update_flight_traffic_fill():
     """Update a cached value on each paid flight with its fill rate by region/geo/publisher."""
     max_objects = 20

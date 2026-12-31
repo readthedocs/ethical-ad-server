@@ -342,6 +342,16 @@ class Publisher(TimeStampedModel, IndestructibleModel):
         default=False,
         help_text=_("Completely disable this publisher"),
     )
+    hard_stop_date = models.DateField(
+        _("Hard stop date"),
+        default=None,
+        blank=True,
+        null=True,
+        help_text=_(
+            "The last day (UTC) this publisher will show ads. "
+            "The publisher is automatically disabled when the day is over."
+        ),
+    )
 
     # Use this for publishers with unoptimized/unsupported mobile placements
     # This essentially means the network is "not buying" the publisher's mobile traffic

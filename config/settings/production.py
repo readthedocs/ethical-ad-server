@@ -252,6 +252,12 @@ CELERY_BEAT_SCHEDULE = {
         # Runs on Tuesday
         "schedule": crontab(day_of_week=2, hour="6", minute="0"),
     },
+    # Dates are in UTC so this takes effect right after midnight
+    # Running hourly means a missed run is quickly picked up
+    "every-hour-disable-hard-stopped-publishers": {
+        "task": "adserver.tasks.disable_hard_stopped_publishers",
+        "schedule": crontab(minute="0"),
+    },
     "every-week-remove-old-report-data": {
         "task": "adserver.tasks.remove_old_report_data",
         # Runs on Wednesday
