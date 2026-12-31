@@ -44,6 +44,22 @@ class AdModelAdminTests(BaseAdModelsTestCase):
             response = self.client.get(url)
             self.assertTrue(response.status_code, 200)
 
+        # Edit a publisher from the list
+        response = self.client.post(
+            list_url,
+            {
+                "form-TOTAL_FORMS": "1",
+                "form-INITIAL_FORMS": "1",
+                "form-0-id": str(self.publisher.pk),
+                "form-0-allow_paid_campaigns": "on",
+                "_save": "Save",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        self.publisher.refresh_from_db()
+        self.assertTrue(self.publisher.allow_paid_campaigns)
+        self.assertFalse(self.publisher.allow_house_campaigns)
+
     def test_advertiser_admin(self):
         list_url = reverse("admin:adserver_advertiser_changelist")
         detail_url = reverse(
